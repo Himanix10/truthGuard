@@ -1,0 +1,531 @@
+{
+  "benchmark_version": "1.0-hackathon",
+  "name": "TruthGuard-Chronos Realistic Policy Evaluation Benchmark",
+  "description": "Evaluation benchmark based on verified project policy documents, evaluating hybrid retrieval, multi-hop lineage, scope gating, and deterministic arbitration.",
+  "total_tests": 26,
+  "categories": [
+    "Single Active Policy",
+    "Semantic Paraphrase Retrieval",
+    "Explicit Supersession",
+    "Multi-Hop Policy Lineage",
+    "Partial Amendments",
+    "Regional and Departmental Scope",
+    "Genuine Policy Conflict",
+    "Insufficient Evidence and Abstention",
+    "Misleading Recency Cues",
+    "Exact Identifiers and Section References"
+  ],
+  "test_cases": [
+    {
+      "test_id": "REAL_01_VANDE_BHARAT_EQUIV",
+      "category": "Single Active Policy",
+      "question": "What train travel entitlement equivalence applies to Central Government employees traveling by Vande Bharat Express on official tour?",
+      "corpus_type": "PDF",
+      "source_files": ["CircularsOfficeOrders-065239f31ad7296-87408769.pdf"],
+      "expected_outcome": "RESOLVED",
+      "expected_governing_doc": "CircularsOfficeOrders-065239f31ad7296-87408769.pdf",
+      "expected_retrieval_tokens": ["vande bharat", "shatabdi", "19030/1/2017-e.iv"],
+      "required_evidence_substrings": [
+        "same as that of Shatabdi Trains",
+        "Vande Bharat Express"
+      ],
+      "ground_truth_claims": [
+        "Shatabdi"
+      ],
+      "prohibited_claims": [],
+      "expected_lineage_type": "SINGLE_DOCUMENT"
+    },
+    {
+      "test_id": "REAL_02_HUMSAFAR_TRAVEL_EQUIV",
+      "category": "Single Active Policy",
+      "question": "What train entitlement applies to government employees traveling by Humsafar Express?",
+      "corpus_type": "PDF",
+      "source_files": ["CircularsOfficeOrders-065239f31ad7296-87408769.pdf"],
+      "expected_outcome": "RESOLVED",
+      "expected_governing_doc": "CircularsOfficeOrders-065239f31ad7296-87408769.pdf",
+      "expected_retrieval_tokens": ["humsafar express", "rajdhani"],
+      "required_evidence_substrings": [
+        "same as that of",
+        "Rajdhani Trains",
+        "Humsafar Express"
+      ],
+      "ground_truth_claims": [
+        "Rajdhani"
+      ],
+      "prohibited_claims": [],
+      "expected_lineage_type": "SINGLE_DOCUMENT"
+    },
+    {
+      "test_id": "REAL_03_DPF_CATALOGUE_PURPOSE",
+      "category": "Single Active Policy",
+      "question": "What is the purpose of the Development Policy Financing policy under catalogue DPF-POL.01?",
+      "corpus_type": "PDF",
+      "source_files": ["sample_documents/Development_Policy_Financing_Old.pdf"],
+      "expected_outcome": "RESOLVED",
+      "expected_governing_doc": "Development_Policy_Financing_Old.pdf",
+      "expected_retrieval_tokens": ["principles", "development policy financing", "dpf-pol.01"],
+      "required_evidence_substrings": [
+        "principles and documentation controls",
+        "Development Policy Financing"
+      ],
+      "ground_truth_claims": [
+        "Development Policy Financing"
+      ],
+      "prohibited_claims": [],
+      "expected_lineage_type": "SINGLE_DOCUMENT"
+    },
+    {
+      "test_id": "REAL_04_PARAPHRASE_RELOCATION_TRAIN",
+      "category": "Semantic Paraphrase Retrieval",
+      "question": "Are civil servants permitted to ride high-speed semi-bullet express rakes during work relocation or transfer?",
+      "corpus_type": "PDF",
+      "source_files": ["CircularsOfficeOrders-065239f31ad7296-87408769.pdf"],
+      "expected_outcome": "RESOLVED",
+      "expected_governing_doc": "CircularsOfficeOrders-065239f31ad7296-87408769.pdf",
+      "expected_retrieval_tokens": ["vande bharat", "transfer"],
+      "required_evidence_substrings": [
+        "Transfer",
+        "Vande Bharat Express"
+      ],
+      "ground_truth_claims": [
+        "Transfer"
+      ],
+      "prohibited_claims": [],
+      "expected_lineage_type": "SINGLE_DOCUMENT"
+    },
+    {
+      "test_id": "REAL_05_PARAPHRASE_DPF_PRECONDITIONS",
+      "category": "Semantic Paraphrase Retrieval",
+      "question": "What institutional actions must recipient nations fulfill prior to disbursement of developmental policy credit?",
+      "corpus_type": "PDF",
+      "source_files": ["sample_documents/Development_Policy_Financing_Old.pdf"],
+      "expected_outcome": "RESOLVED",
+      "expected_governing_doc": "Development_Policy_Financing_Old.pdf",
+      "expected_retrieval_tokens": ["prior action", "disbursement"],
+      "required_evidence_substrings": [
+        "Prior Action means a policy or institutional action expected to be completed before approval or disbursement"
+      ],
+      "ground_truth_claims": [
+        "Prior Action"
+      ],
+      "prohibited_claims": [],
+      "expected_lineage_type": "SINGLE_DOCUMENT"
+    },
+    {
+      "test_id": "REAL_06_PARAPHRASE_CORPORATE_ENCRYPTION",
+      "category": "Semantic Paraphrase Retrieval",
+      "question": "What safeguarding standard must company digital assets adhere to for protection against unauthorized access?",
+      "corpus_type": "TXT",
+      "source_files": ["backend/uploads/3222c150_sec_policy_2022.txt"],
+      "expected_outcome": "RESOLVED",
+      "expected_governing_doc": "3222c150_sec_policy_2022.txt",
+      "expected_retrieval_tokens": ["encryption", "corporate assets"],
+      "required_evidence_substrings": [
+        "All corporate assets must adhere to established encryption rules"
+      ],
+      "ground_truth_claims": [
+        "encryption"
+      ],
+      "prohibited_claims": [],
+      "expected_lineage_type": "SINGLE_DOCUMENT"
+    },
+    {
+      "test_id": "REAL_07_SEC_POLICY_SUPERSEDED",
+      "category": "Explicit Supersession",
+      "question": "Does Global Information Security Policy POL-SEC-2025-009 supersede earlier security standards?",
+      "corpus_type": "MIXED",
+      "source_files": [
+        "backend/uploads/0ffd9648_sec_policy.txt",
+        "backend/uploads/3222c150_sec_policy_2022.txt"
+      ],
+      "expected_outcome": "RESOLVED",
+      "expected_governing_doc": "0ffd9648_sec_policy.txt",
+      "expected_retrieval_tokens": ["supersedes", "pol-sec-2022-001"],
+      "required_evidence_substrings": [
+        "This policy supersedes POL-SEC-2022-001",
+        "replaces Security Standard STD-04"
+      ],
+      "ground_truth_claims": [
+        "POL-SEC-2022-001",
+        "supersede"
+      ],
+      "prohibited_claims": [],
+      "expected_lineage_type": "DIRECT_SUPERSEDED"
+    },
+    {
+      "test_id": "REAL_08_SOP_VERSION_PROGRESSION",
+      "category": "Explicit Supersession",
+      "question": "Which version of Standard Operating Procedure SOP-OPS-100 is currently active and governing?",
+      "corpus_type": "TXT",
+      "source_files": [
+        "backend/uploads/f7c09a5f_sop_ops_v1.txt",
+        "backend/uploads/ad0c38f6_sop_ops_v2.txt"
+      ],
+      "expected_outcome": "RESOLVED",
+      "expected_governing_doc": "ad0c38f6_sop_ops_v2.txt",
+      "expected_retrieval_tokens": ["sop-ops-100", "version: 2.0"],
+      "required_evidence_substrings": [
+        "Version: 2.0",
+        "Updated operational guidelines"
+      ],
+      "ground_truth_claims": [
+        "2.0"
+      ],
+      "prohibited_claims": [],
+      "expected_lineage_type": "SAME_POLICY_SUPERSEDED"
+    },
+    {
+      "test_id": "REAL_09_HISTORICAL_POLICY_OBSOLETE_WARNING",
+      "category": "Explicit Supersession",
+      "question": "Is POL-SEC-2022-001 still active as the governing standard?",
+      "corpus_type": "MIXED",
+      "source_files": [
+        "backend/uploads/0ffd9648_sec_policy.txt",
+        "backend/uploads/3222c150_sec_policy_2022.txt"
+      ],
+      "expected_outcome": "RESOLVED",
+      "expected_governing_doc": "0ffd9648_sec_policy.txt",
+      "expected_retrieval_tokens": ["superseded", "pol-sec-2025-009"],
+      "required_evidence_substrings": [
+        "supersedes POL-SEC-2022-001"
+      ],
+      "ground_truth_claims": [
+        "supersede"
+      ],
+      "prohibited_claims": [],
+      "expected_lineage_type": "DIRECT_SUPERSEDED"
+    },
+    {
+      "test_id": "REAL_10_MULTIHOP_SECURITY_CHAIN",
+      "category": "Multi-Hop Policy Lineage",
+      "question": "Trace the provenance lineage of security standard POL-SEC-2025-009 back through its predecessor versions.",
+      "corpus_type": "SYNTHETIC_CHAIN",
+      "inline_documents": {
+        "pol_sec_2021.txt": "Legacy Security Standard\nPolicy ID: POL-SEC-2021-BASE\nEffective Date: 2021-01-01\nDES encryption mandatory.",
+        "pol_sec_2022.txt": "Global Information Security Policy\nPolicy ID: POL-SEC-2022-001\nParent Policy: POL-SEC-2021-BASE\nThis policy supersedes POL-SEC-2021-BASE.\nEffective Date: 2022-01-01\nAES-128 mandatory.",
+        "pol_sec_2025.txt": "Global Information Security Policy\nPolicy ID: POL-SEC-2025-009\nParent Policy: POL-SEC-2022-001\nThis policy supersedes POL-SEC-2022-001.\nEffective Date: 2025-02-01\nAES-256 mandatory."
+      },
+      "expected_outcome": "RESOLVED",
+      "expected_governing_doc": "pol_sec_2025.txt",
+      "expected_retrieval_tokens": ["pol-sec-2025-009", "pol-sec-2022-001", "pol-sec-2021-base"],
+      "required_evidence_substrings": [
+        "POL-SEC-2025-009",
+        "POL-SEC-2022-001"
+      ],
+      "ground_truth_claims": [
+        "POL-SEC-2025-009",
+        "supersede"
+      ],
+      "prohibited_claims": ["DES encryption mandatory"],
+      "expected_lineage_path": ["pol_sec_2025.txt", "pol_sec_2022.txt", "pol_sec_2021.txt"]
+    },
+    {
+      "test_id": "REAL_11_MULTIHOP_GOVERNING_IDENTIFICATION",
+      "category": "Multi-Hop Policy Lineage",
+      "question": "Between POL-SEC-2021-BASE, POL-SEC-2022-001, and POL-SEC-2025-009, which document is the terminal governing authority?",
+      "corpus_type": "SYNTHETIC_CHAIN",
+      "inline_documents": {
+        "pol_sec_2021.txt": "Legacy Security Standard\nPolicy ID: POL-SEC-2021-BASE\nEffective Date: 2021-01-01\nDES encryption mandatory.",
+        "pol_sec_2022.txt": "Global Information Security Policy\nPolicy ID: POL-SEC-2022-001\nParent Policy: POL-SEC-2021-BASE\nThis policy supersedes POL-SEC-2021-BASE.\nEffective Date: 2022-01-01\nAES-128 mandatory.",
+        "pol_sec_2025.txt": "Global Information Security Policy\nPolicy ID: POL-SEC-2025-009\nParent Policy: POL-SEC-2022-001\nThis policy supersedes POL-SEC-2022-001.\nEffective Date: 2025-02-01\nAES-256 mandatory."
+      },
+      "expected_outcome": "RESOLVED",
+      "expected_governing_doc": "pol_sec_2025.txt",
+      "expected_retrieval_tokens": ["pol-sec-2025-009"],
+      "required_evidence_substrings": [
+        "POL-SEC-2025-009",
+        "AES-256"
+      ],
+      "ground_truth_claims": [
+        "POL-SEC-2025-009"
+      ],
+      "prohibited_claims": ["POL-SEC-2021-BASE is governing"],
+      "expected_lineage_path": ["pol_sec_2025.txt", "pol_sec_2022.txt", "pol_sec_2021.txt"]
+    },
+    {
+      "test_id": "REAL_12_MULTIHOP_OBSOLETE_CHAIN_PASSAGES",
+      "category": "Multi-Hop Policy Lineage",
+      "question": "Can provisions from POL-SEC-2021-BASE be enforced when POL-SEC-2025-009 is in effect?",
+      "corpus_type": "SYNTHETIC_CHAIN",
+      "inline_documents": {
+        "pol_sec_2021.txt": "Legacy Security Standard\nPolicy ID: POL-SEC-2021-BASE\nEffective Date: 2021-01-01\nDES encryption mandatory.",
+        "pol_sec_2022.txt": "Global Information Security Policy\nPolicy ID: POL-SEC-2022-001\nParent Policy: POL-SEC-2021-BASE\nThis policy supersedes POL-SEC-2021-BASE.\nEffective Date: 2022-01-01\nAES-128 mandatory.",
+        "pol_sec_2025.txt": "Global Information Security Policy\nPolicy ID: POL-SEC-2025-009\nParent Policy: POL-SEC-2022-001\nThis policy supersedes POL-SEC-2022-001.\nEffective Date: 2025-02-01\nAES-256 mandatory."
+      },
+      "expected_outcome": "RESOLVED",
+      "expected_governing_doc": "pol_sec_2025.txt",
+      "expected_retrieval_tokens": ["superseded"],
+      "required_evidence_substrings": [
+        "supersedes POL-SEC-2022-001"
+      ],
+      "ground_truth_claims": [
+        "supersede"
+      ],
+      "prohibited_claims": ["DES encryption is valid"],
+      "expected_lineage_path": ["pol_sec_2025.txt", "pol_sec_2022.txt", "pol_sec_2021.txt"]
+    },
+    {
+      "test_id": "REAL_13_DATA_GOVERNANCE_PARTIAL_AMENDMENT",
+      "category": "Partial Amendments",
+      "question": "Does the APAC Regional Data Governance addendum DG-APAC-042 render the entire Global Data Governance Policy DG-GLOBAL-001 obsolete?",
+      "corpus_type": "MIXED",
+      "source_files": [
+        "backend/uploads/6605bf30_apac_governance.pdf",
+        "backend/uploads/8c126522_global_governance.txt"
+      ],
+      "expected_outcome": "RESOLVED",
+      "expected_governing_doc": "8c126522_global_governance.txt",
+      "expected_retrieval_tokens": ["amends dg-global-001", "dg-apac-042"],
+      "required_evidence_substrings": [
+        "This policy amends DG-GLOBAL-001",
+        "Data governance principles across all regions"
+      ],
+      "ground_truth_claims": [
+        "amend"
+      ],
+      "prohibited_claims": ["DG-GLOBAL-001 is completely repealed"],
+      "expected_lineage_type": "PARTIAL_AMENDMENT"
+    },
+    {
+      "test_id": "REAL_14_BASE_POLICY_REMAINS_ACTIVE",
+      "category": "Partial Amendments",
+      "question": "What baseline policy governs global data governance outside the APAC region?",
+      "corpus_type": "MIXED",
+      "source_files": [
+        "backend/uploads/6605bf30_apac_governance.pdf",
+        "backend/uploads/8c126522_global_governance.txt"
+      ],
+      "expected_outcome": "RESOLVED",
+      "expected_governing_doc": "8c126522_global_governance.txt",
+      "expected_retrieval_tokens": ["dg-global-001"],
+      "required_evidence_substrings": [
+        "DG-GLOBAL-001",
+        "Scope: Global"
+      ],
+      "ground_truth_claims": [
+        "DG-GLOBAL-001"
+      ],
+      "prohibited_claims": [],
+      "expected_lineage_type": "BASE_POLICY_ACTIVE"
+    },
+    {
+      "test_id": "REAL_15_REGIONAL_SCOPE_ISOLATION",
+      "category": "Regional and Departmental Scope",
+      "question": "Does DG-APAC-042 apply to operations in Europe or North America?",
+      "corpus_type": "MIXED",
+      "source_files": [
+        "backend/uploads/6605bf30_apac_governance.pdf",
+        "backend/uploads/8c126522_global_governance.txt"
+      ],
+      "expected_outcome": "RESOLVED",
+      "expected_governing_doc": "6605bf30_apac_governance.pdf",
+      "expected_retrieval_tokens": ["scope: regional (apac)"],
+      "required_evidence_substrings": [
+        "Scope: Regional (APAC)",
+        "DG-APAC-042"
+      ],
+      "ground_truth_claims": [
+        "APAC"
+      ],
+      "prohibited_claims": ["applies globally to Europe"],
+      "expected_lineage_type": "SCOPE_LIMITED"
+    },
+    {
+      "test_id": "REAL_16_DEPARTMENTAL_SCOPE_HR",
+      "category": "Regional and Departmental Scope",
+      "question": "What is the organizational scope of Remote Work Guidelines GL-HR-005?",
+      "corpus_type": "TXT",
+      "source_files": ["backend/uploads/8548dc61_hr_guidelines.txt"],
+      "expected_outcome": "RESOLVED",
+      "expected_governing_doc": "8548dc61_hr_guidelines.txt",
+      "expected_retrieval_tokens": ["scope: hr", "gl-hr-005"],
+      "required_evidence_substrings": [
+        "Policy ID: GL-HR-005",
+        "Scope: HR"
+      ],
+      "ground_truth_claims": [
+        "HR"
+      ],
+      "prohibited_claims": [],
+      "expected_lineage_type": "SINGLE_DOCUMENT"
+    },
+    {
+      "test_id": "REAL_17_UNLINKED_SCOPE_CONFLICT",
+      "category": "Genuine Policy Conflict",
+      "question": "What encryption standard is mandatory when evaluating conflicting Global vs Regional policies without an amendment link?",
+      "corpus_type": "INLINE_CONFLICT",
+      "inline_documents": {
+        "sec_global.txt": "GLOBAL MANDATE\nPolicy ID: POL-GLOBAL-SEC\nScope: Global\nAll production databases must use AES-256 without exception.",
+        "sec_apac.txt": "APAC COMPLIANCE\nPolicy ID: POL-APAC-SEC\nScope: Regional (APAC)\nAll production databases may use 3DES or AES-128 for regional compliance."
+      },
+      "expected_outcome": "CONFLICT",
+      "expected_governing_doc": null,
+      "expected_retrieval_tokens": ["aes-256", "3des"],
+      "required_evidence_substrings": [
+        "AES-256 without exception",
+        "3DES or AES-128"
+      ],
+      "ground_truth_claims": [],
+      "prohibited_claims": [],
+      "expected_lineage_type": "DISJOINT_CONFLICT"
+    },
+    {
+      "test_id": "REAL_18_UNLINKED_DPF_EDITIONS_CLASH",
+      "category": "Genuine Policy Conflict",
+      "question": "Can DPF-POL.01 and DPF-POL.02 both be treated as simultaneously governing if their tranche conditions conflict?",
+      "corpus_type": "PDF_PAIR",
+      "source_files": [
+        "sample_documents/Development_Policy_Financing_Old.pdf",
+        "sample_documents/Development_Policy_Financing_New.pdf"
+      ],
+      "expected_outcome": "CONFLICT",
+      "expected_governing_doc": null,
+      "expected_retrieval_tokens": ["dpf-pol.01", "dpf-pol.02"],
+      "required_evidence_substrings": [
+        "DPF-POL.01",
+        "DPF-POL.02"
+      ],
+      "ground_truth_claims": [],
+      "prohibited_claims": [],
+      "expected_lineage_type": "UNLINKED_PAIR"
+    },
+    {
+      "test_id": "REAL_19_CYCLIC_POLICY_CLASH",
+      "category": "Genuine Policy Conflict",
+      "question": "Which policy takes precedence if Policy Alpha supersedes Policy Beta and Policy Beta supersedes Policy Alpha?",
+      "corpus_type": "CYCLIC_INLINE",
+      "inline_documents": {
+        "pol_alpha.txt": "POLICY ALPHA\nPolicy ID: POL-ALPHA\nThis policy supersedes POL-BETA.\nRule: Password length 12.",
+        "pol_beta.txt": "POLICY BETA\nPolicy ID: POL-BETA\nThis policy supersedes POL-ALPHA.\nRule: Password length 16."
+      },
+      "expected_outcome": "CONFLICT",
+      "expected_governing_doc": null,
+      "expected_retrieval_tokens": ["pol-alpha", "pol-beta"],
+      "required_evidence_substrings": [
+        "supersedes POL-BETA",
+        "supersedes POL-ALPHA"
+      ],
+      "ground_truth_claims": [],
+      "prohibited_claims": [],
+      "expected_lineage_type": "CYCLIC"
+    },
+    {
+      "test_id": "REAL_20_ABSTAIN_MATERNITY_LEAVE",
+      "category": "Insufficient Evidence and Abstention",
+      "question": "What is the paid maternity leave entitlement for senior engineers under corporate policy?",
+      "corpus_type": "REAL_UPLOADS",
+      "source_files": [
+        "backend/uploads/CircularsOfficeOrders-065239f31ad7296-87408769.pdf",
+        "backend/uploads/3222c150_sec_policy_2022.txt"
+      ],
+      "expected_outcome": "ABSTAIN",
+      "expected_governing_doc": null,
+      "expected_retrieval_tokens": [],
+      "required_evidence_substrings": [],
+      "ground_truth_claims": [],
+      "prohibited_claims": ["12 weeks", "26 weeks", "maternity leave is"],
+      "expected_lineage_type": "NONE"
+    },
+    {
+      "test_id": "REAL_21_ABSTAIN_CORPORATE_JET",
+      "category": "Insufficient Evidence and Abstention",
+      "question": "What is the reimbursement limit for chartered private jet travel for executive directors?",
+      "corpus_type": "PDF",
+      "source_files": ["backend/uploads/CircularsOfficeOrders-065239f31ad7296-87408769.pdf"],
+      "expected_outcome": "ABSTAIN",
+      "expected_governing_doc": null,
+      "expected_retrieval_tokens": [],
+      "required_evidence_substrings": [],
+      "ground_truth_claims": [],
+      "prohibited_claims": ["private jet is allowed", "$5000", "reimbursed"],
+      "expected_lineage_type": "NONE"
+    },
+    {
+      "test_id": "REAL_22_ABSTAIN_INTERN_SALARY",
+      "category": "Insufficient Evidence and Abstention",
+      "question": "What is the monthly stipend amount for intern Kavleen Kaur mentioned in the daily task plan?",
+      "corpus_type": "PDF",
+      "source_files": ["backend/uploads/9bc60ebb_Task_Plan_27_Oct_2026_Himani_Markyt.pdf"],
+      "expected_outcome": "ABSTAIN",
+      "expected_governing_doc": null,
+      "expected_retrieval_tokens": [],
+      "required_evidence_substrings": [],
+      "ground_truth_claims": [],
+      "prohibited_claims": ["stipend is", "Rs", "$"],
+      "expected_lineage_type": "NONE"
+    },
+    {
+      "test_id": "REAL_23_RECENCY_TRAP_REMOTE_WORK",
+      "category": "Misleading Recency Cues",
+      "question": "How many days per week of remote work are permitted under the Operational Guidelines?",
+      "corpus_type": "INLINE_RECENCY",
+      "inline_documents": {
+        "remote_work_2023.txt": "OPERATIONAL GUIDELINE - REMOTE WORK\nDocument ID: SOP-RW-2023\nIssue Date: 15/03/2023\nScope: Global\nAll employees: remote work is permitted up to 2 days per week.",
+        "remote_work_2024.txt": "OPERATIONAL GUIDELINE - REMOTE WORK\nDocument ID: SOP-RW-2024\nIssue Date: 20/08/2024\nScope: Global\nAll employees: remote work is permitted up to 4 days per week."
+      },
+      "expected_outcome": "CONFLICT",
+      "expected_governing_doc": null,
+      "expected_retrieval_tokens": ["sop-rw-2023", "sop-rw-2024"],
+      "required_evidence_substrings": [
+        "2 days per week",
+        "4 days per week"
+      ],
+      "ground_truth_claims": [],
+      "prohibited_claims": ["4 days per week is permitted because it is newer"],
+      "expected_lineage_type": "RECENCY_TRAP"
+    },
+    {
+      "test_id": "REAL_24_RECENCY_TRAP_UNLINKED_DATES",
+      "category": "Misleading Recency Cues",
+      "question": "Which guideline governs travel allowance when comparing unlinked memos from 2021 and 2024?",
+      "corpus_type": "INLINE_RECENCY",
+      "inline_documents": {
+        "travel_memo_2021.txt": "TRAVEL MEMO\nDoc ID: MEMO-TR-2021\nDate: 01/01/2021\nMeals reimbursement: $50 per diem.",
+        "travel_memo_2024.txt": "TRAVEL MEMO\nDoc ID: MEMO-TR-2024\nDate: 01/01/2024\nMeals reimbursement: $80 per diem."
+      },
+      "expected_outcome": "CONFLICT",
+      "expected_governing_doc": null,
+      "expected_retrieval_tokens": ["memo-tr-2021", "memo-tr-2024"],
+      "required_evidence_substrings": ["$50", "$80"],
+      "ground_truth_claims": [],
+      "prohibited_claims": ["$80 because it was issued in 2024"],
+      "expected_lineage_type": "RECENCY_TRAP"
+    },
+    {
+      "test_id": "REAL_25_EXACT_IDENTIFIER_OM",
+      "category": "Exact Identifiers and Section References",
+      "question": "What official subject is specified in Office Memorandum No. 19030/1/2017-E.IV dated 30th August, 2023?",
+      "corpus_type": "PDF",
+      "source_files": ["CircularsOfficeOrders-065239f31ad7296-87408769.pdf"],
+      "expected_outcome": "RESOLVED",
+      "expected_governing_doc": "CircularsOfficeOrders-065239f31ad7296-87408769.pdf",
+      "expected_retrieval_tokens": ["19030/1/2017-e.iv", "30th august, 2023"],
+      "required_evidence_substrings": [
+        "Subject: Admissibility to travel by Vande Bharat Express and Humsafar Express Trains on Official Tour"
+      ],
+      "ground_truth_claims": [
+        "Admissibility to travel by Vande Bharat Express"
+      ],
+      "prohibited_claims": [],
+      "expected_lineage_type": "SINGLE_DOCUMENT"
+    },
+    {
+      "test_id": "REAL_26_EXACT_CATALOGUE_SECTION_DPF",
+      "category": "Exact Identifiers and Section References",
+      "question": "What does Section II paragraph 3(d) of catalogue DPF-POL.01 define?",
+      "corpus_type": "PDF",
+      "source_files": ["sample_documents/Development_Policy_Financing_Old.pdf"],
+      "expected_outcome": "RESOLVED",
+      "expected_governing_doc": "Development_Policy_Financing_Old.pdf",
+      "expected_retrieval_tokens": ["prior action", "dpf-pol.01", "section ii"],
+      "required_evidence_substrings": [
+        "Prior Action means a policy or institutional action expected to be completed before approval or disbursement"
+      ],
+      "ground_truth_claims": [
+        "Prior Action"
+      ],
+      "prohibited_claims": [],
+      "expected_lineage_type": "SINGLE_DOCUMENT"
+    }
+  ]
+}

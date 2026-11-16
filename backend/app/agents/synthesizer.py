@@ -45,9 +45,17 @@ def clean_sentence(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def extract_key_statements(passages: List[Dict[str, Any]], query_words: Set[str]) -> List[Tuple[str, Dict[str, Any]]]:
+def extract_key_statements(
+    passages: List[Dict[str, Any]],
+    query_words: Set[str],
+    attribute_words: Optional[Set[str]] = None,
+    specific_matched: Optional[Set[str]] = None,
+    has_explicit_scope_answer: bool = False,
+) -> List[Tuple[str, Dict[str, Any]]]:
     """
     Extracts key informative statements from passages matching query concepts.
+    If specific attribute words exist in the query, candidate sentences must match
+    at least one attribute word (rather than solely matching the document header or ID).
     Returns list of (clean_sentence, passage_dict).
     """
     key_statements: List[Tuple[str, Dict[str, Any]]] = []
@@ -56,22 +64,39 @@ def extract_key_statements(passages: List[Dict[str, Any]], query_words: Set[str]
     for p in passages:
         p_text = p.get("text", "")
         # Break passage into sentences or clean clauses
-        sentences = re.split(r"(?<=[.!?])\s+", p_text)
+        sentences = re.split(r"(?<=[.!?])\s+|\n+", p_text)
         for s in sentences:
             s_clean = clean_sentence(s)
             # Filter out header-only lines like '19030/1/2017-E.IV' or 'Government of India' unless informative
-            if len(s_clean) < 25:
+            is_key_meta_clause = bool(re.search(r"\b(?:scope|effective|version|policy|date|standard|reimbursement|allowance|mandatory|prohibited|catalogue|section)\s*:", s_clean, re.IGNORECASE))
+            if len(s_clean) < 25 and not is_key_meta_clause:
+                continue
+            # Filter out PDF binary noise / non-text garbled symbols
+            alpha_ratio = sum(1 for c in s_clean if c.isalpha()) / max(len(s_clean), 1)
+            if alpha_ratio < 0.5:
                 continue
             s_lower = s_clean.lower()
-            # Check if sentence contains query terms or rule directives
-            matches_query = any(w in s_lower for w in query_words)
-            has_directive = bool(re.search(r"\b(?:allow|allowed|decided|admissible|entitlement|must|shall|required|supersedes|amends|prohibited)\b", s_lower))
 
-            if matches_query or has_directive:
-                norm = s_lower[:80]
-                if norm not in seen_texts:
-                    seen_texts.add(norm)
-                    key_statements.append((s_clean, p))
+            if specific_matched:
+                matches_specific = any(w in s_lower for w in specific_matched)
+                is_scope_stmt = bool(re.search(r"\bscope\s*:", s_lower))
+                if not (matches_specific or (has_explicit_scope_answer and is_scope_stmt)):
+                    continue
+            elif attribute_words:
+                matches_attr = any(w in s_lower for w in attribute_words)
+                is_scope_stmt = bool(re.search(r"\bscope\s*:", s_lower))
+                if not (matches_attr or is_scope_stmt):
+                    continue
+            else:
+                matches_query = any(w in s_lower for w in query_words)
+                has_directive = bool(re.search(r"\b(?:allow|allowed|decided|admissible|entitlement|entitled|must|shall|required|supersedes|amends|prohibited|scope|version|means|reimbursement|reimburse|reimbursed|rate|rates|amount|per diem|limit|limits|fee|fees|catalogue|section)\b", s_lower))
+                if not (matches_query or has_directive):
+                    continue
+
+            norm = s_lower[:80]
+            if norm not in seen_texts:
+                seen_texts.add(norm)
+                key_statements.append((s_clean, p))
 
     return key_statements
 
@@ -140,19 +165,122 @@ class SynthesizerAgent:
             "what", "is", "the", "are", "in", "on", "of", "for", "at", "by", "with", "from",
             "to", "a", "an", "how", "when", "does", "do", "why", "where", "can", "will", "should",
             "you", "your", "if", "not", "i", "me", "my", "we", "our", "it", "its", "they", "them",
+            "which", "did", "was", "were", "many", "much", "under", "per", "and", "or", "both",
+            "back", "through", "still", "also", "across", "into", "onto", "about", "over", "after",
+            "before", "between", "among", "during", "without", "within", "against", "along", "around",
+            "since", "until", "upon", "such", "than", "then", "out", "up", "down", "off", "further",
+            "well", "more", "most", "some", "any", "all", "each", "every", "other", "another",
         }
         query_words = {w for w in raw_words if w not in stopwords and len(w) >= 3}
 
-        # Meta words that indicate inquiry about evidence rather than a policy domain
-        META_WORDS = {
+        # Meta words and generic schema words
+        GENERIC_POLICY_WORDS = {
+            # Meta inquiry & schema terms
             "question", "questions", "answer", "answers", "document", "documents",
             "uploaded", "evidence", "contain", "contains", "enough", "sufficient",
             "available", "provide", "provided", "reliable", "reliably",
+            "policy", "policies", "entitlement", "entitlements", "allowance", "allowances", "guideline", "guidelines",
+            "standard", "standards", "rule", "rules", "order", "orders",
+            "circular", "circulars", "procedure", "procedures", "clause", "clauses", "provision",
+            "provisions", "requirement", "requirements", "compliance", "corporate", "organization",
+            "office", "matter", "matters", "instruction", "instructions", "mentioned", "today", "daily",
+            "plan", "catalogue", "framework", "according", "stated", "specified", "define", "defines",
+            "defined", "memo", "memos", "information", "addendum", "addenda", "amendment", "amendments",
+            # Structural locators
+            "section", "sections", "paragraph", "paragraphs", "article", "articles",
+            "item", "items", "schedule", "schedules", "table", "annex", "annexure", "appendix",
+            "page", "pages", "chapter", "chapters", "part", "parts",
+            # Comparative & consistency terms
+            "compare", "comparing", "comparison", "unlinked", "agree", "disagree", "conflict",
+            "conflicts", "conflicting", "clash", "differ", "different", "difference", "differences",
+            "consistent", "consistency", "contradict", "contradiction", "contradictory", "match",
+            "matches", "versus", "between", "both",
+            # Status, Governance & Lineage inquiry terms
+            "active", "governing", "governs", "authority", "authoritative", "terminal",
+            "predecessor", "predecessors", "successor", "successors", "lineage", "superseded",
+            "supersede", "supersedes", "obsolete", "current", "currently", "version", "versions",
+            "status", "precedence", "valid", "validity", "enforceable", "enforce", "enforced",
+            "trace", "relation", "relationship", "relationships", "earlier", "historical",
+            "scope", "geographic", "organizational", "regional", "departmental", "jurisdiction",
+            "provenance", "render", "renders", "rendered", "entire", "whole", "complete",
+            # Modalities & constraint operators
+            "mandatory", "compulsory", "required", "prohibited", "forbidden", "allowed", "permitted",
+            "permissible", "authorized", "decided", "applicable", "effective",
+            # Generic organizational nouns & entities
+            "employee", "employees", "personnel", "staff", "worker", "workers", "member", "members",
+            "officer", "officers", "official", "officials", "party", "parties", "entity", "entities",
+            "person", "persons", "individual", "individuals", "country", "countries", "state", "states",
+            "government", "governments", "intern", "interns", "director", "directors", "contractor",
+            "contractors", "consultant", "consultants", "student", "trainee", "trainees",
+            # Common action/application verbs & general nouns
+            "apply", "applies", "applied", "take", "takes", "grant", "granted", "grants",
+            "include", "includes", "including", "cover", "covers", "covered", "held", "hold", "holds",
+            "make", "makes", "made", "follow", "follows", "following", "regard", "regards", "regarding",
+            "respect", "respects", "purpose", "purposes", "basis", "case", "cases",
+            "time", "times", "year", "years", "day", "days", "week", "weeks", "month", "months",
         }
-        substantive_query_words = {w for w in query_words if w not in META_WORDS}
+        substantive_query_words = {w for w in query_words if w not in GENERIC_POLICY_WORDS}
+
+        # Collect known document anchor tokens from TPCG graph
+        known_anchors = set()
+        target_doc_nodes = set()
+        q_lower = question.lower()
+        if self.tpcg and self.tpcg.graph:
+            for nid in self.tpcg.graph.nodes:
+                node = self.tpcg.get_node(nid) or {}
+                doc_id = str(node.get("document_identifier") or node.get("policy_or_document_identifier") or "").lower()
+                fname = str(node.get("filename") or node.get("original_filename") or "").lower()
+                stem = Path(fname).stem
+                raw_name = fname.split("_", 1)[-1] if "_" in fname else fname
+                raw_stem = stem.split("_", 1)[-1] if "_" in stem else stem
+
+                for k in ("document_identifier", "policy_or_document_identifier", "title", "document_title", "filename", "original_filename"):
+                    val = str(node.get(k) or "").lower()
+                    for w in re.findall(r"\b[a-z0-9_-]+\b", val):
+                        if len(w) >= 3 and w not in stopwords:
+                            known_anchors.add(w)
+                    for w in re.findall(r"[a-z0-9]+", val):
+                        if len(w) >= 3 and w not in stopwords:
+                            known_anchors.add(w)
+
+                # Check if this node is explicitly targeted by the question
+                is_target = False
+                if len(doc_id) >= 4 and doc_id in q_lower:
+                    is_target = True
+                elif len(raw_stem) >= 4 and raw_stem in q_lower:
+                    is_target = True
+                elif len(raw_name) >= 4 and raw_name in q_lower:
+                    is_target = True
+                if is_target:
+                    target_doc_nodes.add(nid)
+                    target_doc_nodes.update(self.tpcg.graph.predecessors(nid))
+                    target_doc_nodes.update(self.tpcg.graph.successors(nid))
+
+        # If a specific target document was requested, scope candidate passages to it and its lineage
+        if target_doc_nodes and passages:
+            scoped = [
+                p for p in passages
+                if (p.get("saved_filename") in target_doc_nodes
+                    or p.get("metadata", {}).get("saved_filename") in target_doc_nodes
+                    or p.get("original_filename") in target_doc_nodes
+                    or p.get("metadata", {}).get("filename") in target_doc_nodes)
+            ]
+            if scoped:
+                passages = scoped
+
+        # Attribute words: substantive words that represent specific inquired facts rather than known document anchors
+        def is_anchor(word: str) -> bool:
+            if word in known_anchors:
+                return True
+            parts = [p for p in re.findall(r"[a-z0-9]+", word) if len(p) >= 3 and p not in stopwords]
+            if parts and all(p in known_anchors for p in parts):
+                return True
+            return False
+
+        attribute_words = {w for w in substantive_query_words if not is_anchor(w)}
 
         # 1. Check for Insufficient Evidence
-        if not passages or not substantive_query_words:
+        if not passages or (not substantive_query_words and not target_doc_nodes):
             return {
                 "draft_answer": "The available documents do not contain sufficient evidence to support a reliable answer to this question.",
                 "citations": [],
@@ -160,12 +288,50 @@ class SynthesizerAgent:
                 "status": "insufficient_evidence",
             }
 
+        # General Attribute-Level Groundedness:
+        # Distinguish document/entity relevance from evidence sufficiency:
+        # Detect when a document is relevant to a broad topic or mentions the entity but does not contain the requested fact.
+        has_explicit_scope_answer = False
+        specific_matched: Optional[Set[str]] = None
+        if len(attribute_words) >= 1:
+            all_passage_text = " ".join((p.get("text") or "") for p in passages).lower()
+            matched_attrs = [w for w in attribute_words if w in all_passage_text]
+            specific_matched = set(matched_attrs)
+
+            # Separate proper-noun entity mentions from requested fact attributes
+            proper_nouns = {w.lower() for w in re.findall(r"\b[A-Z][a-z0-9]+\b", question) if len(w) >= 3 and w.lower() not in stopwords}
+            fact_inquiry_words = {w for w in attribute_words if w not in proper_nouns}
+
+            is_scope_query = any(w in q_lower for w in ("scope", "apply", "applies", "operations", "region", "regional", "geographic", "departmental", "jurisdiction"))
+            has_explicit_scope_answer = bool(target_doc_nodes and is_scope_query and ("scope:" in all_passage_text or "scope :" in all_passage_text))
+
+            min_required = 2 if len(attribute_words) >= 3 else 1
+            is_unsupported = False
+            if fact_inquiry_words and not any(w in all_passage_text for w in fact_inquiry_words) and not has_explicit_scope_answer:
+                is_unsupported = True
+            elif len(matched_attrs) < min_required and not has_explicit_scope_answer:
+                is_unsupported = True
+
+            if is_unsupported:
+                return {
+                    "draft_answer": (
+                        "The available documents do not contain sufficient evidence to answer this question reliably. "
+                        "The requested attribute or subject is not found in the uploaded documents."
+                    ),
+                    "citations": [],
+                    "is_sufficiently_supported": False,
+                    "status": "insufficient_evidence",
+                }
+
         # Check if any passage actually matched substantive query words
-        matched_passages = [
-            p for p in passages
-            if p.get("relevance_score", 0.0) > 0.5
-            and any(w in p.get("matched_terms", []) for w in substantive_query_words)
-        ]
+        if target_doc_nodes:
+            matched_passages = passages
+        else:
+            matched_passages = [
+                p for p in passages
+                if p.get("relevance_score", 0.0) > 0.5
+                and (not substantive_query_words or any(w in p.get("matched_terms", []) for w in substantive_query_words))
+            ]
         if not matched_passages:
             return {
                 "draft_answer": "The available documents do not contain sufficient evidence to support a reliable answer to this question.",
@@ -175,7 +341,13 @@ class SynthesizerAgent:
             }
 
         # 2. Extract Key Claims & Statements from Evidence
-        key_statements = extract_key_statements(matched_passages, substantive_query_words)
+        key_statements = extract_key_statements(
+            matched_passages,
+            substantive_query_words,
+            attribute_words=attribute_words if attribute_words else None,
+            specific_matched=specific_matched if specific_matched else None,
+            has_explicit_scope_answer=has_explicit_scope_answer,
+        )
         if not key_statements:
             return {
                 "draft_answer": "The available documents do not contain sufficient evidence to support a reliable answer to this question.",

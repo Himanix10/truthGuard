@@ -115,7 +115,7 @@ def extract_effective_date(text: str) -> Optional[str]:
 
     patterns = [
         r"(?:effective\s+date|effective\s+as\s+of|effective\s+from|takes\s+effect\s+on|in\s+effect\s+since|date\s+of\s+enforcement)\s*[:\-–]?\s*([A-Za-z0-9, \/\-\.]+?)(?=\s*(?:\n|\r|\.|\;|\(|\)|\||$))",
-        r"(?:^|\n)\s*effective\s*[:\-–]\s*([A-Za-z0-9, \/\-\.]+?)(?=\s*(?:\n|\r|\.|\;|\(|\)|\||$))",
+        r"(?:^|\n)\s*effective\s*[:\-–\n]\s*([A-Za-z0-9, \/\-\.]+?)(?=\s*(?:\n|\r|\.|\;|\(|\)|\||$))",
     ]
     for pattern in patterns:
         match = re.search(pattern, text, re.IGNORECASE)
@@ -188,6 +188,8 @@ def extract_policy_or_document_identifier(text: str) -> Optional[str]:
         r"(?:policy\s+identifier|policy\s+id|policy\s+number|policy\s+code|policy\s+ref|policy\s+no\.?)\s*[:#\-–]\s*([A-Za-z0-9\-_./]+)",
         r"(?:document\s+identifier|document\s+id|document\s+number|document\s+code|document\s+ref|document\s+no\.?|doc\s+id)\s*[:#\-–]\s*([A-Za-z0-9\-_./]+)",
         r"(?:reference\s+number|ref\s+no\.?|standard\s+number|sop\s+no\.?)\s*[:#\-–]\s*([A-Za-z0-9\-_./]+)",
+        r"(?:catalogue\s+number|catalogue\s+no\.?)\s*[:#\-–\s]\s*([A-Za-z0-9\-_./]+)",
+        r"(?:office\s+memorandum\s+no\.?|o\.m\.\s+no\.?|om\s+no\.?|circular\s+no\.?)\s*[:#\-–\s]\s*([A-Za-z0-9\-_./]+)",
     ]
     for pattern in patterns:
         match = re.search(pattern, text, re.IGNORECASE)

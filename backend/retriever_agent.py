@@ -8,6 +8,10 @@ from app.agents.retriever_chrono_annotator import (
     RetrieverAnnotatorState,
     split_text_into_passages,
     compute_tfidf_scores,
+    compute_semantic_scores,
+    compute_hybrid_rrf_scores,
+    get_embedding_cache_size,
+    clear_embedding_cache,
 )
 
 __all__ = [
@@ -15,5 +19,9 @@ __all__ = [
     "RetrieverAnnotatorState",
     "split_text_into_passages",
     "compute_tfidf_scores",
+    "compute_semantic_scores",
+    "compute_hybrid_rrf_scores",
+    "get_embedding_cache_size",
+    "clear_embedding_cache",
 ]
 

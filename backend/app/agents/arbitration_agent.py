@@ -27,12 +27,14 @@ try:
     from app.agents.retriever_chrono_annotator import RetrieverChronoAnnotatorAgent
     from app.agents.synthesizer import SynthesizerAgent
     from app.agents.critic_agent import CriticAgent
+    from app.agents.citation_validator import audit_citations_and_claims
     from app.graph.tpcg import TemporalProvenanceConflictGraph, to_json_safe
     from app.graph.conflict_detector import ConflictDetector
 except ImportError:
     from retriever_agent import RetrieverChronoAnnotatorAgent
     from synthesizer_agent import SynthesizerAgent
     from critic_agent import CriticAgent
+    from citation_validator import audit_citations_and_claims
     from tpcg import TemporalProvenanceConflictGraph, to_json_safe
     from conflict_detector import ConflictDetector
 
@@ -143,6 +145,8 @@ class ArbitrationAgent:
             draft_answer=draft,
             top_k=max(top_k, 10),
             filter_files=filter_files,
+            citations=state.get("citations", []),
+            passages=state.get("retrieved_passages", []),
         )
         return {
             "critic_status": result.get("critic_status", "ABSTAIN"),
@@ -160,7 +164,60 @@ class ArbitrationAgent:
         passages = state.get("retrieved_passages", [])
         is_supported = state.get("is_sufficiently_supported", False)
 
-        # ── Case 1: ABSTAIN — no evidence at all ──────────────────────────────
+        # Check claim grounding & citation precision
+        citation_audit = audit_citations_and_claims(
+            draft_answer=draft_answer,
+            passages=passages,
+            citations=citations,
+        )
+        pruning_note = ""
+        pruning_basis = ""
+        if citation_audit.has_pruned_claims:
+            if not citation_audit.pruned_draft_answer:
+                # All drafted claims failed citation validation or grounding
+                return {
+                    "outcome": "ABSTAIN",
+                    "final_answer": "",
+                    "explanation": (
+                        "The draft answer contained factual assertions that could not be grounded in "
+                        "the retrieved documents. To prevent hallucination, the system abstains from answering."
+                    ),
+                    "conflicting_evidence": [],
+                    "abstention_reason": (
+                        "All drafted claims failed citation validation or lacked grounding in retrieved evidence."
+                    ),
+                    "resolution_basis": "Failed claim-level citation validation across all drafted assertions.",
+                }
+            else:
+                draft_answer = citation_audit.pruned_draft_answer
+                pruning_note = (
+                    "\n\nGrounding Note: Certain unverified or improperly cited claims were omitted "
+                    "because their citations could not be substantiated against retrieved source passages."
+                )
+                pruning_basis = (
+                    f"Retained {len(citation_audit.supported_claims)} verified claim(s); pruned "
+                    f"{len(citation_audit.unsupported_claims) + len(citation_audit.invalid_index_claims) + len(citation_audit.uncited_factual_claims)} ungrounded or invalidly cited claim(s)."
+                )
+
+        # Classify critic issues by type
+        high_issues = [
+            i for i in critic_issues
+            if i.get("severity") == "HIGH" and i.get("issue_type") not in (
+                "missing_or_incorrect_citation", "unsupported_cited_claim",
+                "unsupported_claim", "unsupported_inquiry_attribute"
+            )
+        ]
+        conflict_issues = [i for i in critic_issues if i.get("issue_type") in (
+            "conflicting_rules", "global_vs_regional_scope_mismatch",
+        )]
+        outdated_issues = [i for i in critic_issues if i.get("issue_type") == "outdated_policy_statement"]
+        supersession_issues = [i for i in critic_issues if i.get("issue_type") == "incorrect_supersession_assumption"]
+        citation_only_issues = [i for i in critic_issues if i.get("issue_type") in (
+            "missing_or_incorrect_citation", "low_evidence_coverage", "unsupported_cited_claim", "unsupported_claim"
+        )]
+        has_unsupported_attr = any(i.get("issue_type") == "unsupported_inquiry_attribute" for i in critic_issues)
+
+        # ── Case 1: ABSTAIN — no evidence at all or unsupported attribute ─────────────
         if critic_status == "ABSTAIN" or not is_supported or not passages:
             return {
                 "outcome": "ABSTAIN",
@@ -176,17 +233,6 @@ class ArbitrationAgent:
                 ),
                 "resolution_basis": "",
             }
-
-        # Classify critic issues by type
-        high_issues = [i for i in critic_issues if i.get("severity") == "HIGH"]
-        conflict_issues = [i for i in critic_issues if i.get("issue_type") in (
-            "conflicting_rules", "global_vs_regional_scope_mismatch",
-        )]
-        outdated_issues = [i for i in critic_issues if i.get("issue_type") == "outdated_policy_statement"]
-        supersession_issues = [i for i in critic_issues if i.get("issue_type") == "incorrect_supersession_assumption"]
-        citation_only_issues = [i for i in critic_issues if i.get("issue_type") in (
-            "missing_or_incorrect_citation", "low_evidence_coverage",
-        )]
 
         # ── Case 2: PASS — no significant issues ─────────────────────────────
         if critic_status == "PASS":
@@ -215,45 +261,118 @@ class ArbitrationAgent:
                     "\n\nNote: One or more cited passages may be from a superseded document. "
                     "Verify against the most current version before acting."
                 )
+            final_note = note + (pruning_note if pruning_note not in draft_answer else "")
             return {
                 "outcome": "RESOLVED",
-                "final_answer": draft_answer + note,
+                "final_answer": draft_answer + final_note,
                 "explanation": (
                     "The draft answer was accepted with minor qualifications. "
                     "No structural conflicts or unsupported claims were identified."
                 ),
                 "conflicting_evidence": [],
                 "abstention_reason": "",
-                "resolution_basis": "Critic raised only minor issues; no conflicts blocked resolution.",
+                "resolution_basis": (pruning_basis + " " if pruning_basis else "") + "Critic raised only minor issues; no conflicts blocked resolution.",
             }
 
         # ── Case 4: Explicit SUPERSEDES / AMENDS provenance exists ───────────
         superseded_filenames: Dict[str, List[str]] = {}
         superseding_filenames: Dict[str, List[str]] = {}
+        multihop_traces: List[str] = []
+        has_unresolved_cycle = False
+        has_unresolved_scope = False
+        cycle_reasons: List[str] = []
+        scope_reasons: List[str] = []
+
         for p in passages:
             prov = p.get("provenance", {})
             fname = p.get("metadata", {}).get("filename") or p.get("original_filename", "")
             if prov.get("supersedes"):
-                superseding_filenames[fname] = prov["supersedes"]
+                superseding_filenames[fname] = list(prov["supersedes"])
             if prov.get("is_superseded_warning") and prov.get("superseded_by"):
-                superseded_filenames[fname] = prov["superseded_by"]
+                superseded_filenames[fname] = list(prov["superseded_by"])
 
-        # Also check TPCG graph edges directly
+        # Also check direct and multi-hop TPCG graph lineage
         if self.tpcg and self.tpcg.graph:
+            distinct_doc_ids = list({
+                p.get("saved_filename") or p.get("metadata", {}).get("saved_filename") or p.get("original_filename")
+                for p in passages
+                if (p.get("saved_filename") or p.get("metadata", {}).get("saved_filename") or p.get("original_filename"))
+            })
+
+            q_lower = str(state.get("question", "")).lower()
+            draft_lower = str(draft_answer).lower()
+            cited_docs = {
+                str(c.get("document") or c.get("filename") or c.get("saved_filename") or "").lower()
+                for c in state.get("citations", [])
+            }
+
+            def _doc_is_relevant(doc_name: str) -> bool:
+                if not doc_name:
+                    return False
+                d_str = str(doc_name).lower()
+                base_name = Path(d_str).name
+                stem = Path(d_str).stem
+                raw_name = base_name.split("_", 1)[-1] if "_" in base_name else base_name
+                raw_stem = stem.split("_", 1)[-1] if "_" in stem else stem
+                return (
+                    d_str in draft_lower or d_str in q_lower or d_str in cited_docs
+                    or base_name in draft_lower or base_name in q_lower or base_name in cited_docs
+                    or (len(raw_name) >= 4 and (raw_name in draft_lower or raw_name in q_lower or raw_name in cited_docs))
+                    or (len(raw_stem) >= 4 and (raw_stem in draft_lower or raw_stem in q_lower or raw_stem in cited_docs))
+                )
+
+            # 1. Direct 1-hop edges between relevant documents
             for u, v, data in self.tpcg.graph.edges(data=True):
                 rel = data.get("relationship", "")
                 if rel in ("SUPERSEDES", "AMENDS"):
-                    if u not in superseding_filenames:
-                        superseding_filenames[u] = []
-                    superseding_filenames[u].append(v)
+                    if _doc_is_relevant(u) or _doc_is_relevant(v) or (u in distinct_doc_ids and v in distinct_doc_ids):
+                        if u not in superseding_filenames:
+                            superseding_filenames[u] = []
+                        if v not in superseding_filenames[u]:
+                            superseding_filenames[u].append(v)
 
-        if (conflict_issues or supersession_issues) and superseding_filenames:
+            # 2. Multi-hop lineage evaluation across relevant passages present
+
+            for i in range(len(distinct_doc_ids)):
+                for j in range(i + 1, len(distinct_doc_ids)):
+                    d_a = distinct_doc_ids[i]
+                    d_b = distinct_doc_ids[j]
+                    prec = self.tpcg.find_authoritative_precedence(d_a, d_b, query_context=draft_answer)
+                    if not prec:
+                        continue
+
+                    if prec.get("outcome") == "CYCLE":
+                        is_relevant_cycle = not draft_answer.strip() or _doc_is_relevant(d_a) or _doc_is_relevant(d_b)
+                        if is_relevant_cycle:
+                            has_unresolved_cycle = True
+                            cycle_reasons.append(prec.get("reason", "Circular reference detected."))
+                    elif prec.get("outcome") == "SCOPE_CONFLICT":
+                        is_relevant_scope = not draft_answer.strip() or _doc_is_relevant(d_a) or _doc_is_relevant(d_b)
+                        if is_relevant_scope:
+                            has_unresolved_scope = True
+                            scope_reasons.append(prec.get("reason", "Scope conflict detected between regional amendment and global policy."))
+                    elif prec.get("has_precedence") and prec.get("outcome") == "RESOLVED":
+                        w_name = prec.get("winner_name") or prec.get("winner")
+                        l_name = prec.get("loser_name") or prec.get("loser")
+                        if w_name and l_name:
+                            if w_name not in superseding_filenames:
+                                superseding_filenames[w_name] = []
+                            if l_name not in superseding_filenames[w_name]:
+                                superseding_filenames[w_name].append(l_name)
+                            explanation = prec.get("explanation")
+                            if explanation and explanation not in multihop_traces:
+                                multihop_traces.append(explanation)
+
+        if (conflict_issues or supersession_issues) and superseding_filenames and not (has_unresolved_cycle or has_unresolved_scope):
             # Build resolution narrative from explicit provenance
             resolution_parts = []
             for superseder, superseded_list in superseding_filenames.items():
                 resolution_parts.append(
-                    f"'{superseder}' explicitly supersedes/amends: {', '.join(superseded_list)}."
+                    f"'{superseder}' explicitly supersedes/amends: {', '.join(sorted(list(set(superseded_list))))}."
                 )
+            if multihop_traces:
+                resolution_parts.extend(multihop_traces)
+
             resolution_basis = (
                 "Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: "
                 + " ".join(resolution_parts)
@@ -263,9 +382,10 @@ class ArbitrationAgent:
                 f"\n\nProvenance Note: {resolution_basis} "
                 "This resolution is based on explicit metadata, not on publication date alone."
             )
+            final_ans = draft_answer + supersession_note + (pruning_note if pruning_note not in draft_answer else "")
             return {
                 "outcome": "RESOLVED",
-                "final_answer": draft_answer + supersession_note,
+                "final_answer": final_ans,
                 "explanation": (
                     "Conflicts were resolved using explicit supersession/amendment provenance "
                     "found in document metadata. The more authoritative document's provisions apply."
@@ -275,19 +395,43 @@ class ArbitrationAgent:
                     for i in conflict_issues + supersession_issues
                 ],
                 "abstention_reason": "",
-                "resolution_basis": resolution_basis,
+                "resolution_basis": resolution_basis + (" " + pruning_basis if pruning_basis else ""),
             }
 
-        # ── Case 5: Unresolved conflict — no explicit provenance to arbitrate ─
-        if conflict_issues or (high_issues and not superseding_filenames):
+        # ── Case 5: Unresolved conflict — no explicit provenance or unresolved clash
+        if conflict_issues or (high_issues and not superseding_filenames) or has_unresolved_cycle or has_unresolved_scope:
             conflicting_ev = []
             for issue in (conflict_issues + high_issues)[:5]:
                 conflicting_ev.append({
-                    "issue_type": issue["issue_type"],
-                    "description": issue["description"],
-                    "evidence": issue["evidence"],
-                    "severity": issue["severity"],
+                    "issue_type": issue.get("issue_type", "conflict"),
+                    "description": issue.get("description", ""),
+                    "evidence": issue.get("evidence", ""),
+                    "severity": issue.get("severity", "MEDIUM"),
                 })
+
+            for cr in cycle_reasons:
+                conflicting_ev.append({
+                    "issue_type": "cyclic_lineage_conflict",
+                    "description": cr,
+                    "evidence": cr,
+                    "severity": "HIGH",
+                })
+            for sr in scope_reasons:
+                conflicting_ev.append({
+                    "issue_type": "scope_mismatch_conflict",
+                    "description": sr,
+                    "evidence": sr,
+                    "severity": "HIGH",
+                })
+
+            basis_explanation = (
+                "No explicit SUPERSEDES or AMENDS metadata found to resolve the conflict. "
+                "Human review or authoritative clarification is required."
+            )
+            if has_unresolved_cycle:
+                basis_explanation = "Circular reference detected in policy provenance graph. Cannot deterministically resolve precedence."
+            elif has_unresolved_scope:
+                basis_explanation = "Contradictory geographic or organizational scopes detected without governing resolution."
 
             return {
                 "outcome": "CONFLICT",
@@ -299,24 +443,22 @@ class ArbitrationAgent:
                 ),
                 "conflicting_evidence": conflicting_ev,
                 "abstention_reason": "",
-                "resolution_basis": (
-                    "No explicit SUPERSEDES or AMENDS metadata found to resolve the conflict. "
-                    "Human review or authoritative clarification is required."
-                ),
+                "resolution_basis": basis_explanation,
             }
 
         # ── Fallback: flag with qualifications ───────────────────────────────
+        fallback_note = (
+            "\n\nNote: The critic identified some concerns with this answer. "
+            "Please review the source documents before acting on this information."
+            + (pruning_note if pruning_note not in draft_answer else "")
+        )
         return {
             "outcome": "RESOLVED",
-            "final_answer": (
-                draft_answer +
-                "\n\nNote: The critic identified some concerns with this answer. "
-                "Please review the source documents before acting on this information."
-            ),
+            "final_answer": draft_answer + fallback_note,
             "explanation": "Answer accepted with critic qualifications.",
             "conflicting_evidence": [],
             "abstention_reason": "",
-            "resolution_basis": "Critic issues did not rise to CONFLICT threshold.",
+            "resolution_basis": (pruning_basis + " " if pruning_basis else "") + "Critic issues did not rise to CONFLICT threshold.",
         }
 
     # ── Public run() ─────────────────────────────────────────────────────────

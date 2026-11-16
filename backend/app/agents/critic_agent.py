@@ -30,12 +30,14 @@ from langgraph.graph import StateGraph, START, END
 try:
     from app.agents.retriever_chrono_annotator import RetrieverChronoAnnotatorAgent
     from app.agents.synthesizer import SynthesizerAgent
+    from app.agents.citation_validator import audit_citations_and_claims
     from app.graph.tpcg import TemporalProvenanceConflictGraph, to_json_safe
     from app.graph.conflict_detector import ConflictDetector
     from app.gemini_client import get_gemini_client
 except ImportError:
     from retriever_agent import RetrieverChronoAnnotatorAgent
     from synthesizer_agent import SynthesizerAgent
+    from citation_validator import audit_citations_and_claims
     from tpcg import TemporalProvenanceConflictGraph, to_json_safe
     from conflict_detector import ConflictDetector
     from gemini_client import get_gemini_client
@@ -72,6 +74,7 @@ class CriticState(TypedDict, total=False):
     draft_answer: str
     top_k: int
     filter_files: Optional[List[str]]
+    citations: Optional[List[Dict[str, Any]]]
 
     # Evidence loaded in step 1
     retrieved_passages: List[Dict[str, Any]]
@@ -207,14 +210,17 @@ class CriticAgent:
         question = state.get("question", "")
         top_k = state.get("top_k", 10)   # retrieve more than the synthesizer for critic coverage
         filter_files = state.get("filter_files")
+        passages = state.get("retrieved_passages") or []
+        temp_meta = state.get("temporal_provenance_metadata") or {}
 
-        retrieval = self.retriever.run(
-            question=question,
-            top_k=top_k,
-            filter_files=filter_files,
-        )
-        passages = retrieval.get("retrieved_passages", [])
-        temp_meta = retrieval.get("temporal_provenance_metadata", {})
+        if not passages:
+            retrieval = self.retriever.run(
+                question=question,
+                top_k=top_k,
+                filter_files=filter_files,
+            )
+            passages = retrieval.get("retrieved_passages", [])
+            temp_meta = retrieval.get("temporal_provenance_metadata", {})
 
         # Run conflict detection on files involved in the retrieved passages
         involved_files = list({
@@ -253,16 +259,25 @@ class CriticAgent:
         draft_sentences = _sentences(draft)
         draft_norm = _normalize(draft)
 
-        # ── Check 1: Unsupported claims ───────────────────────────────────────
-        # Sentences in the draft that share no 4-word window with any passage
+        # ── Check 1 & 2: Claim-level citation validation & integrity ──────────
+        citation_audit = audit_citations_and_claims(
+            draft_answer=draft,
+            passages=passages,
+            citations=state.get("citations"),
+        )
+        issues.extend(citation_audit.issues)
+
+        # Also check for any unverifiable sentences outside the structured claims
+        existing_excerpts = {i.get("draft_excerpt", "") for i in issues}
         unsupported: List[str] = []
         for sent in draft_sentences:
             # Skip meta-sentences (notes, headers, citation markers)
             if re.match(r"^(based on|temporal|provenance|note:|•|-)", sent, re.I):
                 continue
-            # Strip citation markers for matching
             clean_sent = re.sub(r"\[\d+\]", "", sent).strip()
             if len(clean_sent) < 25:
+                continue
+            if any(clean_sent in exc or exc in clean_sent for exc in existing_excerpts):
                 continue
             supported = any(_overlapping_words(clean_sent, pt, min_words=4) for pt in passage_texts)
             if not supported:
@@ -278,35 +293,7 @@ class CriticAgent:
                 evidence="Unverifiable sentences: " + " | ".join(s[:80] for s in unsupported[:3]),
                 severity=SEVERITY_HIGH if len(unsupported) > 2 else SEVERITY_MEDIUM,
                 draft_excerpt=unsupported[0] if unsupported else "",
-            ))
-
-        # ── Check 2: Missing / incorrect citations ────────────────────────────
-        cited_numbers = _extract_citation_numbers(draft)
-        # Build citation index from passages that have a passage_id
-        passage_ids = {p.get("passage_id") for p in passages if p.get("passage_id")}
-        max_valid_citation = len(passages)
-
-        invalid_citations = [n for n in cited_numbers if n < 1 or n > max_valid_citation]
-        if invalid_citations:
-            issues.append(_make_issue(
-                issue_type="missing_or_incorrect_citation",
-                description=(
-                    f"Draft references citation number(s) {invalid_citations} but only "
-                    f"{max_valid_citation} passages were retrieved."
-                ),
-                evidence=f"Invalid citation numbers found: {invalid_citations}",
-                severity=SEVERITY_MEDIUM,
-            ))
-
-        if not cited_numbers and draft_sentences:
-            # Draft has substantive content but no citations at all
-            issues.append(_make_issue(
-                issue_type="missing_or_incorrect_citation",
-                description="Draft answer contains substantive claims but no citation markers [N] at all.",
-                evidence="No [N] citation patterns found in draft text.",
-                severity=SEVERITY_MEDIUM,
-                draft_excerpt=draft[:200],
-            ))
+               ))
 
         # ── Check 3: Outdated policy statements ───────────────────────────────
         superseded_passages = [
@@ -384,15 +371,31 @@ class CriticAgent:
         elif len(scopes) > 1:
             unique_scopes = list(set(scopes.values()))
             if len(unique_scopes) > 1:
-                issues.append(_make_issue(
-                    issue_type="global_vs_regional_scope_mismatch",
-                    description=(
-                        f"Cited documents have differing scope metadata: "
-                        + ", ".join(f"'{fn}' => '{sc}'" for fn, sc in scopes.items())
-                    ),
-                    evidence=f"Distinct scopes observed: {unique_scopes}",
-                    severity=SEVERITY_MEDIUM,
-                ))
+                # Check whether documents with differing scopes share an authoritative relationship
+                # (e.g. AMENDS or SUPERSEDES in TPCG or document provenance)
+                has_auth_rel = False
+                doc_filenames = list(scopes.keys())
+                for i in range(len(doc_filenames)):
+                    for j in range(i + 1, len(doc_filenames)):
+                        fn_a, fn_b = doc_filenames[i], doc_filenames[j]
+                        if self.tpcg:
+                            prec = self.tpcg.find_authoritative_precedence(fn_a, fn_b)
+                            if prec and prec.get("has_precedence") and prec.get("outcome") == "RESOLVED":
+                                has_auth_rel = True
+                                break
+                    if has_auth_rel:
+                        break
+
+                if not has_auth_rel:
+                    issues.append(_make_issue(
+                        issue_type="global_vs_regional_scope_mismatch",
+                        description=(
+                            f"Cited documents have differing scope metadata: "
+                            + ", ".join(f"'{fn}' => '{sc}'" for fn, sc in scopes.items())
+                        ),
+                        evidence=f"Distinct scopes observed: {unique_scopes}",
+                        severity=SEVERITY_MEDIUM,
+                    ))
 
         # ── Check 6: Incorrect supersession assumption ────────────────────────
         # Draft uses override language without corresponding SUPERSEDES evidence
@@ -466,7 +469,158 @@ class CriticAgent:
                             severity=SEVERITY_MEDIUM,
                         ))
 
-            # ── Check 8 (Advisory): Gemini Semantic Consistency Audit ─────────
+            # ── Check 8: Query-Draft Attribute Responsiveness ────────────────────
+            # If the query asks for specific attributes not present in the evidence,
+            # flag as an unsupported inquiry attribute to enforce abstention.
+            question = state.get("question", "")
+            if question and draft and not ("do not contain sufficient evidence" in draft.lower() or "insufficient evidence" in draft.lower()):
+                stopwords = {
+                    "what", "is", "the", "are", "in", "on", "of", "for", "at", "by", "with", "from",
+                    "to", "a", "an", "how", "when", "does", "do", "why", "where", "can", "will", "should",
+                    "you", "your", "if", "not", "i", "me", "my", "we", "our", "it", "its", "they", "them",
+                    "which", "did", "was", "were", "many", "much", "under", "per", "and", "or", "both",
+                    "back", "through", "still", "also", "across", "into", "onto", "about", "over", "after",
+                    "before", "between", "among", "during", "without", "within", "against", "along", "around",
+                    "since", "until", "upon", "such", "than", "then", "out", "up", "down", "off", "further",
+                    "well", "more", "most", "some", "any", "all", "each", "every", "other", "another",
+                }
+                GENERIC_POLICY_WORDS = {
+                    # Meta inquiry & schema terms
+                    "question", "questions", "answer", "answers", "document", "documents",
+                    "uploaded", "evidence", "contain", "contains", "enough", "sufficient",
+                    "available", "provide", "provided", "reliable", "reliably",
+                    "policy", "policies", "entitlement", "entitlements", "allowance", "allowances", "guideline", "guidelines",
+                    "standard", "standards", "rule", "rules", "order", "orders",
+                    "circular", "circulars", "procedure", "procedures", "clause", "clauses", "provision",
+                    "provisions", "requirement", "requirements", "compliance", "corporate", "organization",
+                    "office", "matter", "matters", "instruction", "instructions", "mentioned", "today", "daily",
+                    "plan", "catalogue", "framework", "according", "stated", "specified", "define", "defines",
+                    "defined", "memo", "memos", "information", "addendum", "addenda", "amendment", "amendments",
+                    # Structural locators
+                    "section", "sections", "paragraph", "paragraphs", "article", "articles",
+                    "item", "items", "schedule", "schedules", "table", "annex", "annexure", "appendix",
+                    "page", "pages", "chapter", "chapters", "part", "parts",
+                    # Comparative & consistency terms
+                    "compare", "comparing", "comparison", "unlinked", "agree", "disagree", "conflict",
+                    "conflicts", "conflicting", "clash", "differ", "different", "difference", "differences",
+                    "consistent", "consistency", "contradict", "contradiction", "contradictory", "match",
+                    "matches", "versus", "between", "both",
+                    # Status, Governance & Lineage inquiry terms
+                    "active", "governing", "governs", "authority", "authoritative", "terminal",
+                    "predecessor", "predecessors", "successor", "successors", "lineage", "superseded",
+                    "supersede", "supersedes", "obsolete", "current", "currently", "version", "versions",
+                    "status", "precedence", "valid", "validity", "enforceable", "enforce", "enforced",
+                    "trace", "relation", "relationship", "relationships", "earlier", "historical",
+                    "scope", "geographic", "organizational", "regional", "departmental", "jurisdiction",
+                    "provenance", "render", "renders", "rendered", "entire", "whole", "complete",
+                    # Modalities & constraint operators
+                    "mandatory", "compulsory", "required", "prohibited", "forbidden", "allowed", "permitted",
+                    "permissible", "authorized", "decided", "applicable", "effective",
+                    # Generic organizational nouns & entities
+                    "employee", "employees", "personnel", "staff", "worker", "workers", "member", "members",
+                    "officer", "officers", "official", "officials", "party", "parties", "entity", "entities",
+                    "person", "persons", "individual", "individuals", "country", "countries", "state", "states",
+                    "government", "governments", "intern", "interns", "director", "directors", "contractor",
+                    "contractors", "consultant", "consultants", "student", "trainee", "trainees",
+                    # Common action/application verbs & general nouns
+                    "apply", "applies", "applied", "take", "takes", "grant", "granted", "grants",
+                    "include", "includes", "including", "cover", "covers", "covered", "held", "hold", "holds",
+                    "make", "makes", "made", "follow", "follows", "following", "regard", "regards", "regarding",
+                    "respect", "respects", "purpose", "purposes", "basis", "case", "cases",
+                    "time", "times", "year", "years", "day", "days", "week", "weeks", "month", "months",
+                }
+                raw_q_words = re.findall(r"\b[A-Za-z0-9_-]+\b", question.lower())
+                substantive_q_words = {w for w in raw_q_words if w not in stopwords and w not in GENERIC_POLICY_WORDS and len(w) >= 3}
+
+                # Find document anchors and scoped target documents
+                known_anchors = set()
+                target_doc_nodes = set()
+                q_lower = question.lower()
+                if self.tpcg and self.tpcg.graph:
+                    for nid in self.tpcg.graph.nodes:
+                        node = self.tpcg.get_node(nid) or {}
+                        doc_id = str(node.get("document_identifier") or node.get("policy_or_document_identifier") or "").lower()
+                        fname = str(node.get("filename") or node.get("original_filename") or "").lower()
+                        stem = Path(fname).stem
+                        raw_name = fname.split("_", 1)[-1] if "_" in fname else fname
+                        raw_stem = stem.split("_", 1)[-1] if "_" in stem else stem
+
+                        for k in ("document_identifier", "policy_or_document_identifier", "title", "document_title", "filename", "original_filename"):
+                            val = str(node.get(k) or "").lower()
+                            for w in re.findall(r"\b[a-z0-9_-]+\b", val):
+                                if len(w) >= 3 and w not in stopwords:
+                                    known_anchors.add(w)
+                            for w in re.findall(r"[a-z0-9]+", val):
+                                if len(w) >= 3 and w not in stopwords:
+                                    known_anchors.add(w)
+
+                        is_target = False
+                        if len(doc_id) >= 4 and doc_id in q_lower:
+                            is_target = True
+                        elif len(raw_stem) >= 4 and raw_stem in q_lower:
+                            is_target = True
+                        elif len(raw_name) >= 4 and raw_name in q_lower:
+                            is_target = True
+                        if is_target:
+                            target_doc_nodes.add(nid)
+                            target_doc_nodes.update(self.tpcg.graph.predecessors(nid))
+                            target_doc_nodes.update(self.tpcg.graph.successors(nid))
+
+                scoped_passages = passages
+                if target_doc_nodes and passages:
+                    filtered = [
+                        p for p in passages
+                        if (p.get("saved_filename") in target_doc_nodes
+                            or p.get("metadata", {}).get("saved_filename") in target_doc_nodes
+                            or p.get("original_filename") in target_doc_nodes
+                            or p.get("metadata", {}).get("filename") in target_doc_nodes)
+                    ]
+                    if filtered:
+                        scoped_passages = filtered
+
+                def is_anchor(word: str) -> bool:
+                    if word in known_anchors:
+                        return True
+                    parts = [p for p in re.findall(r"[a-z0-9]+", word) if len(p) >= 3 and p not in stopwords]
+                    if parts and all(p in known_anchors for p in parts):
+                        return True
+                    return False
+
+                attr_words = {w for w in substantive_q_words if not is_anchor(w)}
+                if len(attr_words) >= 1:
+                    all_passage_text = " ".join((p.get("text") or "") for p in scoped_passages).lower()
+                    matched_attrs = [w for w in attr_words if w in all_passage_text]
+
+                    # Separate proper-noun entity mentions from requested fact attributes
+                    proper_nouns = {w.lower() for w in re.findall(r"\b[A-Z][a-z0-9]+\b", question) if len(w) >= 3 and w.lower() not in stopwords}
+                    fact_inquiry_words = {w for w in attr_words if w not in proper_nouns}
+                    fact_matched = {w for w in fact_inquiry_words if w in all_passage_text}
+
+                    is_scope_query = any(w in q_lower for w in ("scope", "apply", "applies", "operations", "region", "regional", "geographic", "departmental", "jurisdiction"))
+                    has_explicit_scope_answer = bool(target_doc_nodes and is_scope_query and ("scope:" in all_passage_text or "scope :" in all_passage_text))
+
+                    min_required = 2 if len(attr_words) >= 3 else 1
+                    is_unsupported = False
+                    if fact_inquiry_words and not fact_matched and not has_explicit_scope_answer:
+                        is_unsupported = True
+                    elif len(matched_attrs) < min_required and not has_explicit_scope_answer:
+                        is_unsupported = True
+                    elif not matched_attrs and not has_explicit_scope_answer:
+                        is_unsupported = True
+
+                    if is_unsupported:
+                        issues.append(_make_issue(
+                            issue_type="unsupported_inquiry_attribute",
+                            description=(
+                                f"The question inquires about specific attributes ({', '.join(sorted(list(attr_words)))}) "
+                                "that are completely absent from the retrieved document evidence."
+                            ),
+                            evidence=f"Missing query attributes: {list(attr_words)}",
+                            severity=SEVERITY_HIGH,
+                            draft_excerpt=draft[:200],
+                        ))
+
+            # ── Check 9 (Advisory): Gemini Semantic Consistency Audit ─────────
             gemini = get_gemini_client()
             if gemini.is_available and draft and passages and not issues:
                 semantic_issues = self._check_semantic_audit_with_gemini(draft, passages)
@@ -530,7 +684,8 @@ class CriticAgent:
         medium_severity = [i for i in issues if i["severity"] == SEVERITY_MEDIUM]
 
         # Determine verdict
-        if not passages or "do not contain sufficient evidence" in draft.lower() or "insufficient evidence" in draft.lower():
+        has_unsupported_attr = any(i.get("issue_type") == "unsupported_inquiry_attribute" for i in issues)
+        if not passages or "do not contain sufficient evidence" in draft.lower() or "insufficient evidence" in draft.lower() or has_unsupported_attr:
             critic_status = "ABSTAIN"
             recommended_action = (
                 "The available documents do not contain sufficient evidence to answer this question reliably. "
@@ -589,6 +744,8 @@ class CriticAgent:
         draft_answer: str,
         top_k: int = 10,
         filter_files: Optional[List[str]] = None,
+        citations: Optional[List[Dict[str, Any]]] = None,
+        passages: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """
         Runs the Critic Agent workflow end-to-end.
@@ -598,6 +755,8 @@ class CriticAgent:
             draft_answer: The synthesizer's draft answer to critique.
             top_k:        Number of passages to retrieve for evidence (default 10 for wider coverage).
             filter_files: Optional list of filenames to restrict evidence to.
+            citations:    Optional list of citations from synthesizer.
+            passages:     Optional pre-retrieved passages from synthesizer.
 
         Returns:
             Structured dict with critic_status, issues, recommended_action, evidence_summary.
@@ -607,7 +766,8 @@ class CriticAgent:
             "draft_answer": draft_answer,
             "top_k": top_k,
             "filter_files": filter_files,
-            "retrieved_passages": [],
+            "citations": citations or [],
+            "retrieved_passages": passages or [],
             "temporal_provenance_metadata": {},
             "conflict_signals": [],
             "issues": [],

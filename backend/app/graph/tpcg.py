@@ -600,18 +600,460 @@ class TemporalProvenanceConflictGraph:
             })
         return results
 
+    def resolve_node_id(self, node_id_or_identifier: str) -> Optional[str]:
+        """
+        Resolves a node ID, filename, or document identifier to a canonical graph node ID.
+        """
+        if not node_id_or_identifier or not isinstance(node_id_or_identifier, str):
+            return None
+        target = node_id_or_identifier.strip()
+        if self._graph.has_node(target):
+            return target
+
+        clean = target.upper()
+
+        # 1. Match by exact document identifier
+        for n_id, data in self._graph.nodes(data=True):
+            doc_ident = (data.get("document_identifier") or "").strip().upper()
+            if doc_ident and doc_ident == clean:
+                return n_id
+
+        # 2. Match by original filename or stem
+        for n_id, data in self._graph.nodes(data=True):
+            orig = (data.get("original_filename") or "").strip().upper()
+            saved = (data.get("saved_filename") or "").strip().upper()
+            stem = Path(orig).stem.strip().upper() if orig else ""
+            if clean in (orig, saved, stem):
+                return n_id
+
+        # 3. Match substring identifier if length >= 4
+        if len(clean) >= 4:
+            for n_id, data in self._graph.nodes(data=True):
+                doc_ident = (data.get("document_identifier") or "").strip().upper()
+                if doc_ident and (clean in doc_ident or doc_ident in clean):
+                    return n_id
+
+        return None
+
+    def _find_authoritative_path(
+        self,
+        start_node: str,
+        end_node: str,
+        allowed_rels: Set[str],
+        max_depth: int = 5,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Finds a directed path from start_node to end_node using only allowed edge relationships.
+        Cycle-safe using DFS with path tracking.
+        """
+        if not self._graph.has_node(start_node) or not self._graph.has_node(end_node):
+            return None
+
+        all_found_paths: List[Dict[str, Any]] = []
+
+        def dfs(curr: str, target: str, path: List[str], rels: List[str], depth: int):
+            if depth >= max_depth:
+                return
+            for succ in self._graph.successors(curr):
+                e_data = self._graph.get_edge_data(curr, succ) or {}
+                rel = e_data.get("relationship", "RELATED_TO")
+                if rel not in allowed_rels:
+                    continue
+
+                if succ == target:
+                    all_found_paths.append({
+                        "path": path + [succ],
+                        "relationships": rels + [rel],
+                        "length": depth + 1,
+                    })
+                    return
+
+                if succ not in path:
+                    dfs(succ, target, path + [succ], rels + [rel], depth + 1)
+
+        dfs(start_node, end_node, [start_node], [], 0)
+
+        if not all_found_paths:
+            return None
+
+        # Return shortest authoritative path
+        all_found_paths.sort(key=lambda x: x["length"])
+        return all_found_paths[0]
+
+    def get_multihop_lineage(self, node_id_or_identifier: str, max_depth: int = 5) -> Dict[str, Any]:
+        """
+        Traces multi-hop provenance lineage backwards (incoming edges: superseding/amending docs)
+        and forwards (outgoing edges: superseded/base docs) across the authoritative graph.
+
+        Authoritative edge types:
+          - SUPERSEDES (source supersedes target)
+          - AMENDS (source amends target)
+          - SAME_POLICY (newer version supersedes/updates older version)
+
+        Excludes RELATED_TO from authoritative precedence traversals.
+        Bounded by max_depth, cycle-safe with cycle detection.
+        """
+        target_id = self.resolve_node_id(node_id_or_identifier)
+        if not target_id or not self._graph.has_node(target_id):
+            return {
+                "node_id": node_id_or_identifier,
+                "node": None,
+                "status": "UNKNOWN",
+                "is_superseded": False,
+                "is_amended": False,
+                "superseded_by": [],
+                "supersedes": [],
+                "amended_by": [],
+                "amends": [],
+                "incoming_chains": [],
+                "outgoing_chains": [],
+                "governing_document": None,
+                "governing_document_name": None,
+                "cycles_detected": [],
+            }
+
+        target_data = self.get_node(target_id)
+        cycles_detected: List[List[str]] = []
+        authoritative_rels = {"SUPERSEDES", "AMENDS", "SAME_POLICY"}
+
+        # 1. Backward traversal (incoming edges: source -> target)
+        # Finds documents that supersede or amend target_id
+        # In G, if edge is u -> v, u amends/supersedes v. So u is predecessor of v.
+        incoming_chains: List[Dict[str, Any]] = []
+
+        def _traverse_backward(curr: str, path: List[str], rels: List[str], depth: int):
+            if depth >= max_depth:
+                return
+            for pred in self._graph.predecessors(curr):
+                e_data = self._graph.get_edge_data(pred, curr) or {}
+                rel = e_data.get("relationship", "RELATED_TO")
+                if rel not in authoritative_rels:
+                    continue
+
+                if pred in path:
+                    # Cycle detected
+                    cycle = list(reversed(path)) + [pred]
+                    if cycle not in cycles_detected:
+                        cycles_detected.append(cycle)
+                    continue
+
+                new_path = path + [pred]
+                new_rels = rels + [rel]
+
+                # Full path from newest root to target: reversed(new_path)
+                full_chain = list(reversed(new_path))
+                chain_rels = list(reversed(new_rels))
+                is_pure_supersession = all(r in ("SUPERSEDES", "SAME_POLICY") for r in chain_rels)
+                has_amendment = any(r == "AMENDS" for r in chain_rels)
+
+                incoming_chains.append({
+                    "source": pred,
+                    "target": target_id,
+                    "path": full_chain,
+                    "relationships": chain_rels,
+                    "depth": depth + 1,
+                    "is_pure_supersession": is_pure_supersession,
+                    "has_amendment": has_amendment,
+                })
+
+                _traverse_backward(pred, new_path, new_rels, depth + 1)
+
+        _traverse_backward(target_id, [target_id], [], 0)
+
+        # 2. Forward traversal (outgoing edges: target -> dest)
+        # Finds documents that target_id supersedes or amends
+        outgoing_chains: List[Dict[str, Any]] = []
+
+        def _traverse_forward(curr: str, path: List[str], rels: List[str], depth: int):
+            if depth >= max_depth:
+                return
+            for succ in self._graph.successors(curr):
+                e_data = self._graph.get_edge_data(curr, succ) or {}
+                rel = e_data.get("relationship", "RELATED_TO")
+                if rel not in authoritative_rels:
+                    continue
+
+                if succ in path:
+                    cycle = path + [succ]
+                    if cycle not in cycles_detected:
+                        cycles_detected.append(cycle)
+                    continue
+
+                new_path = path + [succ]
+                new_rels = rels + [rel]
+
+                is_pure_supersession = all(r in ("SUPERSEDES", "SAME_POLICY") for r in new_rels)
+                has_amendment = any(r == "AMENDS" for r in new_rels)
+
+                outgoing_chains.append({
+                    "source": target_id,
+                    "target": succ,
+                    "path": new_path,
+                    "relationships": new_rels,
+                    "depth": depth + 1,
+                    "is_pure_supersession": is_pure_supersession,
+                    "has_amendment": has_amendment,
+                })
+
+                _traverse_forward(succ, new_path, new_rels, depth + 1)
+
+        _traverse_forward(target_id, [target_id], [], 0)
+
+        # Analyze supersession vs amendment
+        # Pure supersession chains incoming to target_id mean target_id is superseded!
+        superseding_chains = [c for c in incoming_chains if c["is_pure_supersession"]]
+        amendment_chains = [c for c in incoming_chains if c["has_amendment"]]
+
+        is_superseded = len(superseding_chains) > 0
+        is_amended = len(amendment_chains) > 0 and not is_superseded
+
+        status = "ACTIVE"
+        if is_superseded:
+            status = "SUPERSEDED"
+        elif is_amended:
+            status = "AMENDED"
+
+        def _get_display_name(node_id: str) -> str:
+            n = self.get_node(node_id)
+            if not n:
+                return node_id
+            return n.get("document_identifier") or n.get("original_filename") or node_id
+
+        superseded_by: List[str] = []
+        for c in superseding_chains:
+            root_doc = c["path"][0]
+            display = _get_display_name(root_doc)
+            if display not in superseded_by:
+                superseded_by.append(display)
+
+        amended_by: List[str] = []
+        for c in amendment_chains:
+            root_doc = c["path"][0]
+            display = _get_display_name(root_doc)
+            if display not in amended_by:
+                amended_by.append(display)
+
+        supersedes: List[str] = []
+        for c in outgoing_chains:
+            if c["is_pure_supersession"]:
+                term_doc = c["path"][-1]
+                display = _get_display_name(term_doc)
+                if display not in supersedes:
+                    supersedes.append(display)
+
+        amends: List[str] = []
+        for c in outgoing_chains:
+            if c["has_amendment"]:
+                term_doc = c["path"][-1]
+                display = _get_display_name(term_doc)
+                if display not in amends:
+                    amends.append(display)
+
+        governing_doc = target_id
+        if is_superseded and superseding_chains:
+            longest_sup = max(superseding_chains, key=lambda c: c["depth"])
+            governing_doc = longest_sup["path"][0]
+
+        return {
+            "node_id": target_id,
+            "node": target_data,
+            "status": status,
+            "is_superseded": is_superseded,
+            "is_amended": is_amended,
+            "superseded_by": superseded_by,
+            "supersedes": supersedes,
+            "amended_by": amended_by,
+            "amends": amends,
+            "incoming_chains": incoming_chains,
+            "outgoing_chains": outgoing_chains,
+            "governing_document": governing_doc,
+            "governing_document_name": _get_display_name(governing_doc),
+            "cycles_detected": cycles_detected,
+        }
+
+    def find_authoritative_precedence(
+        self,
+        doc_a_id: str,
+        doc_b_id: str,
+        query_context: Optional[str] = None,
+        max_depth: int = 5,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Determines if there is an authoritative directed lineage path establishing
+        precedence between doc_a and doc_b.
+
+        Returns a dictionary with precedence information, or None if no relationship
+        or only RELATED_TO connects them.
+
+        Precedence rules:
+        - SUPERSEDES path: Newest document takes precedence over older document.
+        - AMENDS path: Amendment modifies base document, but does not render it obsolete.
+          If scopes conflict (e.g. Regional amendment vs Global base with Global query),
+          flags conflict rather than forcing precedence.
+        - SAME_POLICY: Newer version takes precedence over older version.
+        - RELATED_TO: Excluded. Never establishes precedence.
+        - Cycles: Detected and rejected (returns conflict).
+        """
+        u_id = self.resolve_node_id(doc_a_id)
+        v_id = self.resolve_node_id(doc_b_id)
+
+        if not u_id or not v_id or u_id == v_id:
+            return None
+
+        auth_types = {"SUPERSEDES", "AMENDS", "SAME_POLICY"}
+
+        # Search for paths u -> ... -> v (u modifies/supersedes v)
+        path_u_v = self._find_authoritative_path(u_id, v_id, auth_types, max_depth)
+        # Search for paths v -> ... -> u (v modifies/supersedes u)
+        path_v_u = self._find_authoritative_path(v_id, u_id, auth_types, max_depth)
+
+        # Cycle check: both paths exist
+        if path_u_v and path_v_u:
+            # An adversarial cycle requires at least one directed precedence edge (SUPERSEDES or AMENDS)
+            # in the loop. If both paths consist purely of SAME_POLICY, it is an equivalence relation
+            # between identical copies/versions of the same policy, NOT an adversarial cycle.
+            all_rels = path_u_v["relationships"] + path_v_u["relationships"]
+            has_precedence_edge = any(r in ("SUPERSEDES", "AMENDS") for r in all_rels)
+            if has_precedence_edge:
+                return {
+                    "outcome": "CYCLE",
+                    "has_precedence": False,
+                    "conflict": True,
+                    "reason": f"Circular authoritative lineage detected between '{u_id}' and '{v_id}'.",
+                    "path_forward": path_u_v["path"],
+                    "path_backward": path_v_u["path"],
+                }
+            else:
+                # Symmetrical SAME_POLICY equivalence between duplicate files of the same policy
+                source_node = self.get_node(u_id) or {}
+                source_name = source_node.get("original_filename") or source_node.get("document_identifier") or u_id
+                target_node = self.get_node(v_id) or {}
+                target_name = target_node.get("original_filename") or target_node.get("document_identifier") or v_id
+                return {
+                    "outcome": "RESOLVED",
+                    "has_precedence": True,
+                    "conflict": False,
+                    "winner": u_id,
+                    "winner_name": source_name,
+                    "loser": v_id,
+                    "loser_name": target_name,
+                    "relationship_type": "SAME_POLICY",
+                    "is_full_supersession": False,
+                    "path": path_u_v["path"],
+                    "relationships": path_u_v["relationships"],
+                    "explanation": f"'{source_name}' and '{target_name}' are duplicate copies of the same policy.",
+                }
+
+        selected_path = None
+        source_id = None
+        target_id = None
+
+        if path_u_v:
+            selected_path = path_u_v
+            source_id = u_id
+            target_id = v_id
+        elif path_v_u:
+            selected_path = path_v_u
+            source_id = v_id
+            target_id = u_id
+        else:
+            # No authoritative path
+            return None
+
+        source_node = self.get_node(source_id) or {}
+        target_node = self.get_node(target_id) or {}
+
+        source_name = source_node.get("original_filename") or source_node.get("document_identifier") or source_id
+        target_name = target_node.get("original_filename") or target_node.get("document_identifier") or target_id
+
+        rels = selected_path["relationships"]
+        path_nodes = selected_path["path"]
+        is_pure_supersession = all(r in ("SUPERSEDES", "SAME_POLICY") for r in rels)
+        has_amendment = any(r == "AMENDS" for r in rels)
+
+        source_scope = (source_node.get("scope") or "").strip().lower()
+        target_scope = (target_node.get("scope") or "").strip().lower()
+
+        # Authoritative amendment / regional addendum scope resolution:
+        # A regional addendum modifying a global baseline does not conflict with or invalidate
+        # the global baseline outside its stated regional scope.
+        if has_amendment and source_scope and target_scope and source_scope != target_scope:
+            if "global" in target_scope and "global" not in source_scope:
+                q_lower = (query_context or "").lower()
+                # If query explicitly targets global operations or non-source regions (e.g. Europe, Americas, outside APAC):
+                if q_lower and ("global" in q_lower or "outside" in q_lower or (source_scope not in q_lower and any(w in q_lower for w in ["emea", "americas", "europe", "north america", "us", "uk"]))):
+                    return {
+                        "outcome": "RESOLVED",
+                        "has_precedence": True,
+                        "conflict": False,
+                        "winner": target_id,
+                        "winner_name": target_name,
+                        "loser": source_id,
+                        "loser_name": source_name,
+                        "relationship_type": "AMENDS",
+                        "is_full_supersession": False,
+                        "path": path_nodes,
+                        "relationships": rels,
+                        "explanation": (
+                            f"'{target_name}' remains the governing baseline policy for global operations "
+                            f"and regions outside '{source_node.get('scope')}'. Regional addendum '{source_name}' "
+                            f"applies only within '{source_node.get('scope')}' and does not invalidate the global baseline."
+                        ),
+                    }
+
+        if is_pure_supersession:
+            explanation = (
+                f"'{source_name}' transitively supersedes '{target_name}' "
+                f"along directed graph lineage: {' -> '.join(path_nodes)} "
+                f"via relationships [{', '.join(rels)}]."
+            )
+            return {
+                "outcome": "RESOLVED",
+                "has_precedence": True,
+                "conflict": False,
+                "winner": source_id,
+                "winner_name": source_name,
+                "loser": target_id,
+                "loser_name": target_name,
+                "relationship_type": "SUPERSEDES",
+                "is_full_supersession": True,
+                "path": path_nodes,
+                "relationships": rels,
+                "explanation": explanation,
+            }
+        else:
+            explanation = (
+                f"'{source_name}' amends '{target_name}' "
+                f"along directed graph lineage: {' -> '.join(path_nodes)} "
+                f"via relationships [{', '.join(rels)}]. "
+                f"Amended provisions take precedence for scope '{source_node.get('scope') or 'all'}', "
+                f"while baseline clauses of '{target_name}' remain active."
+            )
+            return {
+                "outcome": "RESOLVED",
+                "has_precedence": True,
+                "conflict": False,
+                "winner": source_id,
+                "winner_name": source_name,
+                "loser": target_id,
+                "loser_name": target_name,
+                "relationship_type": "AMENDS",
+                "is_full_supersession": False,
+                "path": path_nodes,
+                "relationships": rels,
+                "explanation": explanation,
+            }
+
     def get_policy_lineage(self, node_id_or_identifier: str) -> Dict[str, Any]:
         """Traces the provenance lineage (ancestors and descendants) for a policy node."""
-        target_id = node_id_or_identifier
-        if not self._graph.has_node(target_id):
-            matches = self.find_nodes_by_identifier(node_id_or_identifier)
-            if matches:
-                target_id = matches[0]["id"]
-            else:
-                return {"node": None, "predecessors": [], "successors": []}
+        target_id = self.resolve_node_id(node_id_or_identifier)
+        if not target_id or not self._graph.has_node(target_id):
+            return {"node": None, "predecessors": [], "successors": [], "multihop": None}
 
+        multihop_data = self.get_multihop_lineage(target_id)
         return {
             "node": self.get_node(target_id),
             "predecessors": self.get_predecessors(target_id),
             "successors": self.get_successors(target_id),
+            "multihop": multihop_data,
         }

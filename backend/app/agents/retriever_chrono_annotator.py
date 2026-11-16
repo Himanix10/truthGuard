@@ -9,11 +9,65 @@ Uses LangGraph to orchestrate a multi-step agent workflow:
 
 import re
 import math
+import hashlib
+import logging
 from pathlib import Path
-from typing import TypedDict, List, Dict, Any, Optional, Set, Union
+from typing import TypedDict, List, Dict, Any, Optional, Set, Union, Tuple
 from pydantic import BaseModel, Field
 
 from langgraph.graph import StateGraph, START, END
+
+logger = logging.getLogger("truthguard.retriever")
+
+# Global in-memory embedding cache keyed by SHA-256 hash of normalized passage text
+# Maps passage_hash -> List[float] embedding vector
+_PASSAGE_EMBEDDING_CACHE: Dict[str, List[float]] = {}
+_EMBEDDING_MODEL_INSTANCE: Any = None
+_EMBEDDING_MODEL_LOAD_FAILED: bool = False
+
+
+def _get_embedding_model() -> Any:
+    """
+    Lazily loads the FastEmbed TextEmbedding model singleton.
+    If initialization or execution fails, logs a warning and marks as failed
+    so subsequent calls fall back to lexical retrieval without crashing.
+    """
+    global _EMBEDDING_MODEL_INSTANCE, _EMBEDDING_MODEL_LOAD_FAILED
+    if _EMBEDDING_MODEL_LOAD_FAILED:
+        return None
+    if _EMBEDDING_MODEL_INSTANCE is not None:
+        return _EMBEDDING_MODEL_INSTANCE
+
+    try:
+        from fastembed import TextEmbedding
+        _EMBEDDING_MODEL_INSTANCE = TextEmbedding(model_name="BAAI/bge-small-en-v1.5")
+        return _EMBEDDING_MODEL_INSTANCE
+    except Exception as exc:
+        logger.warning(
+            f"FastEmbed embedding model initialization failed: {exc}. "
+            "Falling back to pure lexical TF-IDF/BM25 retrieval."
+        )
+        _EMBEDDING_MODEL_LOAD_FAILED = True
+        return None
+
+
+def get_embedding_cache_size() -> int:
+    """Returns number of cached passage embeddings."""
+    return len(_PASSAGE_EMBEDDING_CACHE)
+
+
+def clear_embedding_cache() -> None:
+    """Clears the passage embedding cache (useful in tests)."""
+    global _PASSAGE_EMBEDDING_CACHE
+    _PASSAGE_EMBEDDING_CACHE.clear()
+
+
+def reset_embedding_model_state() -> None:
+    """Resets embedding model singleton and fail flag (useful in tests)."""
+    global _EMBEDDING_MODEL_INSTANCE, _EMBEDDING_MODEL_LOAD_FAILED
+    _EMBEDDING_MODEL_INSTANCE = None
+    _EMBEDDING_MODEL_LOAD_FAILED = False
+
 
 try:
     from app.graph.tpcg import (
@@ -48,6 +102,16 @@ STOPWORDS: Set[str] = {
     "themselves", "then", "there", "these", "they", "this", "those", "through", "to", "too",
     "under", "until", "up", "very", "was", "we", "were", "what", "when", "where", "which",
     "while", "who", "whom", "why", "will", "with", "would", "you", "your", "yours", "yourself",
+}
+
+# Generic administrative / corpus filler words downweighted so substantive domain terms drive scoring
+GENERIC_CORPUS_WORDS: Set[str] = {
+    "policy", "policies", "entitlement", "entitlements", "guideline", "guidelines",
+    "standard", "standards", "document", "documents", "rule", "rules", "section",
+    "sections", "circular", "circulars", "order", "orders", "procedure", "procedures",
+    "clause", "clauses", "provision", "provisions", "requirement", "requirements",
+    "compliance", "corporate", "organization", "office", "applicable", "effective",
+    "governing", "governs", "matter", "matters", "instruction", "instructions",
 }
 
 
@@ -164,27 +228,48 @@ def compute_tfidf_scores(passages: List[Dict[str, Any]], query_terms: List[str],
 
         score = 0.0
         matched_terms: List[str] = []
+        substantive_query_terms = [t for t in query_terms if t not in GENERIC_CORPUS_WORDS]
 
         for term in query_terms:
             count = len(re.findall(r"\b" + re.escape(term) + r"\b", p_lower))
             if count > 0:
                 tf = count / num_words
-                score += tf * idf[term] * 10.0
+                # Downweight generic corpus words so substantive domain terms drive lexical rank
+                term_weight = 0.1 if term in GENERIC_CORPUS_WORDS else 1.0
+                score += tf * idf[term] * 10.0 * term_weight
                 matched_terms.append(term)
+
+        # If query has substantive terms, a passage must match at least one substantive term
+        # or have exact phrase match; matching only generic words (like "policy") gives no score.
+        if substantive_query_terms:
+            has_substantive = any(t in matched_terms for t in substantive_query_terms)
+            if not has_substantive and not (len(clean_query) > 5 and clean_query in p_lower):
+                score = 0.0
 
         # Bonus 1: Exact phrase match
         if len(clean_query) > 5 and clean_query in p_lower:
             score += 5.0
 
-        # Bonus 2: Document title / identifier match in passage metadata
+        # Bonus 2: Document title / identifier match in passage metadata (substantive terms only)
         meta = p.get("metadata", {})
         doc_id = (meta.get("document_identifier") or meta.get("policy_or_document_identifier") or "").lower()
         title = (meta.get("title") or meta.get("document_title") or "").lower()
+        has_id_match = False
         for term in query_terms:
+            if term in GENERIC_CORPUS_WORDS:
+                continue
             if doc_id and term in doc_id:
                 score += 3.0
+                has_id_match = True
             if title and term in title:
                 score += 1.5
+                has_id_match = True
+
+        # If passage has no substantive match and no identifier match, zero score
+        if substantive_query_terms and not has_id_match:
+            has_substantive = any(t in matched_terms for t in substantive_query_terms)
+            if not has_substantive and not (len(clean_query) > 5 and clean_query in p_lower):
+                score = 0.0
 
         if score > 0.0 and matched_terms:
             scored_p = dict(p)
@@ -192,9 +277,203 @@ def compute_tfidf_scores(passages: List[Dict[str, Any]], query_terms: List[str],
             scored_p["matched_terms"] = matched_terms
             scored_passages.append(scored_p)
 
-    # Sort descending by relevance score
     scored_passages.sort(key=lambda x: x["relevance_score"], reverse=True)
     return scored_passages
+
+
+def _cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float:
+    """Computes cosine similarity between two float vectors."""
+    dot = 0.0
+    norm_a = 0.0
+    norm_b = 0.0
+    for a, b in zip(vec_a, vec_b):
+        dot += a * b
+        norm_a += a * a
+        norm_b += b * b
+    if norm_a <= 0.0 or norm_b <= 0.0:
+        return 0.0
+    return dot / (math.sqrt(norm_a) * math.sqrt(norm_b))
+
+
+def compute_semantic_scores(passages: List[Dict[str, Any]], raw_query: str) -> List[Tuple[Dict[str, Any], float]]:
+    """
+    Computes semantic dense similarity scores using FastEmbed with SHA-256 caching.
+    Returns list of (passage_dict, semantic_score in [0.0, 1.0]).
+    Falls back to empty list on model failure or empty query.
+    """
+    if not passages or not raw_query or not raw_query.strip():
+        return []
+
+    model = _get_embedding_model()
+    if model is None:
+        return []
+
+    try:
+        # 1. Embed query
+        query_text = raw_query.strip()
+        query_emb = list(model.embed([query_text]))[0].tolist()
+
+        # 2. Embed passages using in-memory cache
+        passages_to_embed_indices: List[int] = []
+        passages_to_embed_texts: List[str] = []
+        passage_hashes: List[str] = []
+
+        for idx, p in enumerate(passages):
+            text = (p.get("text") or "").strip()
+            text_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            passage_hashes.append(text_hash)
+            if text_hash not in _PASSAGE_EMBEDDING_CACHE:
+                passages_to_embed_indices.append(idx)
+                passages_to_embed_texts.append(text)
+
+        # Batch encode only unseen passages
+        if passages_to_embed_texts:
+            new_embeddings = list(model.embed(passages_to_embed_texts))
+            for h, emb in zip([passage_hashes[i] for i in passages_to_embed_indices], new_embeddings):
+                _PASSAGE_EMBEDDING_CACHE[h] = emb.tolist()
+
+        # 3. Compute cosine similarity for each passage
+        scored: List[Tuple[Dict[str, Any], float]] = []
+        for p, h in zip(passages, passage_hashes):
+            p_emb = _PASSAGE_EMBEDDING_CACHE.get(h)
+            if p_emb is not None:
+                sim = _cosine_similarity(query_emb, p_emb)
+                # Clamp to [0.0, 1.0] for stability
+                clamped_sim = max(0.0, min(1.0, sim))
+                scored.append((p, clamped_sim))
+            else:
+                scored.append((p, 0.0))
+
+        return scored
+    except Exception as exc:
+        logger.warning(f"Semantic scoring error: {exc}. Proceeding with lexical fallback.")
+        return []
+
+
+def compute_hybrid_rrf_scores(
+    passages: List[Dict[str, Any]],
+    query_terms: List[str],
+    raw_query: str,
+    rrf_k: int = 60,
+    lexical_weight: float = 1.0,
+    semantic_weight: float = 1.0,
+) -> List[Dict[str, Any]]:
+    """
+    Computes hybrid ranking using Reciprocal Rank Fusion (RRF) with exact-match priority.
+    
+    Formula:
+        RRF_Score(d) = (lexical_weight / (rrf_k + rank_lexical(d)))
+                     + (semantic_weight / (rrf_k + rank_semantic(d)))
+                     + exact_match_bonuses(d)
+
+    Where:
+        - rrf_k = smoothing constant (standard default: 60)
+        - rank_lexical is the 1-based rank from BM25/TF-IDF scoring
+        - rank_semantic is the 1-based rank from dense cosine similarity
+        - exact_match_bonuses give immediate priority to exact policy IDs, dates, and titles.
+
+    Graceful degradation:
+        If semantic scoring fails or returns no scores, falls back purely to lexical TF-IDF.
+    """
+    if not passages:
+        return []
+
+    # 1. Compute lexical scores (TF-IDF / BM25)
+    lexical_scored = compute_tfidf_scores(passages, query_terms, raw_query)
+    
+    # Map passage_id -> lexical rank (1-based)
+    lexical_ranks: Dict[str, int] = {}
+    lexical_matched_terms: Dict[str, List[str]] = {}
+    for rank_idx, p in enumerate(lexical_scored, start=1):
+        pid = p.get("passage_id") or str(id(p))
+        lexical_ranks[pid] = rank_idx
+        lexical_matched_terms[pid] = p.get("matched_terms", [])
+
+    # 2. Compute semantic scores (Dense Cosine Similarity)
+    semantic_scored_pairs = compute_semantic_scores(passages, raw_query)
+    
+    # If semantic scoring failed or produced no results, fall back directly to lexical
+    if not semantic_scored_pairs:
+        return lexical_scored
+
+    # Sort semantic descending by similarity score
+    semantic_sorted = sorted(semantic_scored_pairs, key=lambda x: x[1], reverse=True)
+    semantic_ranks: Dict[str, int] = {}
+    semantic_sim_values: Dict[str, float] = {}
+    for rank_idx, (p, sim) in enumerate(semantic_sorted, start=1):
+        pid = p.get("passage_id") or str(id(p))
+        semantic_ranks[pid] = rank_idx
+        semantic_sim_values[pid] = sim
+
+    # 3. Combine rankings via Reciprocal Rank Fusion (RRF)
+    clean_query = raw_query.strip().lower()
+    hybrid_scored: List[Dict[str, Any]] = []
+
+    for p in passages:
+        pid = p.get("passage_id") or str(id(p))
+        p_text_lower = (p.get("text") or "").lower()
+
+        # Reciprocal rank components
+        rrf_score = 0.0
+        has_signal = False
+
+        if pid in lexical_ranks:
+            l_rank = lexical_ranks[pid]
+            rrf_score += lexical_weight / (rrf_k + l_rank)
+            has_signal = True
+
+        if pid in semantic_ranks:
+            s_sim = semantic_sim_values[pid]
+            # Require meaningful semantic similarity: 0.25 if lexical match exists, >= 0.38 if pure semantic
+            min_thresh = 0.25 if pid in lexical_ranks else 0.38
+            if s_sim >= min_thresh:
+                s_rank = semantic_ranks[pid]
+                rrf_score += semantic_weight / (rrf_k + s_rank)
+                has_signal = True
+
+        if not has_signal or rrf_score <= 0.0:
+            continue
+
+        # 4. Exact-Match Priority & Metadata Bonuses
+        # Preserves priority for policy identifiers, section codes, dates, and titles
+        meta = p.get("metadata", {})
+        doc_id = (meta.get("document_identifier") or meta.get("policy_or_document_identifier") or "").lower()
+        title = (meta.get("title") or meta.get("document_title") or "").lower()
+
+        # Exact policy identifier / code match bonus (substantive terms only)
+        for term in query_terms:
+            if term in GENERIC_CORPUS_WORDS:
+                continue
+            if doc_id and term in doc_id:
+                rrf_score += 0.05
+            if title and term in title:
+                rrf_score += 0.02
+
+        # Exact verbatim phrase match in passage text bonus
+        if len(clean_query) > 5 and clean_query in p_text_lower:
+            rrf_score += 0.05
+
+        matched_terms = lexical_matched_terms.get(pid, [])
+        if not matched_terms and query_terms:
+            # Add semantic match indicator if no exact keywords matched
+            matched_terms = [t for t in query_terms if t in p_text_lower]
+            if not matched_terms:
+                matched_terms = ["semantic_match"]
+
+        scored_p = dict(p)
+        scored_p["relevance_score"] = rrf_score * 100.0  # Scale for display
+        scored_p["matched_terms"] = matched_terms
+        scored_p["hybrid_meta"] = {
+            "lexical_rank": lexical_ranks.get(pid),
+            "semantic_rank": semantic_ranks.get(pid),
+            "semantic_similarity": round(semantic_sim_values.get(pid, 0.0), 4),
+        }
+        hybrid_scored.append(scored_p)
+
+    # Sort descending by hybrid relevance score
+    hybrid_scored.sort(key=lambda x: x["relevance_score"], reverse=True)
+    return hybrid_scored
+
 
 
 class RetrieverChronoAnnotatorAgent:
@@ -331,8 +610,11 @@ class RetrieverChronoAnnotatorAgent:
                 passages = split_text_into_passages(text, saved_name, orig_name, doc_meta)
                 all_passages.extend(passages)
 
-        # Score passages with TF-IDF
-        scored = compute_tfidf_scores(all_passages, query_terms, question)
+        # Score passages with Hybrid Reciprocal Rank Fusion (Lexical + Semantic)
+        scored = compute_hybrid_rrf_scores(all_passages, query_terms, question)
+        # If hybrid scoring yields no passages but all_passages exist, fall back to pure lexical
+        if not scored and all_passages:
+            scored = compute_tfidf_scores(all_passages, query_terms, question)
         selected = scored[:top_k]
 
         return {
@@ -375,32 +657,30 @@ class RetrieverChronoAnnotatorAgent:
                     if latest_date is None or parsed > latest_date:
                         latest_date = parsed
 
-            # Look up provenance in TPCG graph if available
+            # Look up multi-hop provenance in TPCG graph if available
             supersedes_list: List[str] = []
             superseded_by_list: List[str] = []
             amends_list: List[str] = []
+            amended_by_list: List[str] = []
+            is_superseded = False
+            is_amended = False
+            policy_status = "ACTIVE"
+            governing_policy = orig_name
 
             if self.tpcg and saved_name and self.tpcg.graph.has_node(saved_name):
-                # Outgoing edges from this document
-                for succ in self.tpcg.graph.successors(saved_name):
-                    e_data = self.tpcg.graph.get_edge_data(saved_name, succ) or {}
-                    rel = e_data.get("relationship")
-                    target_data = self.tpcg.graph.nodes.get(succ, {})
-                    target_ident = target_data.get("document_identifier") or target_data.get("original_filename") or succ
-                    if rel == "SUPERSEDES":
-                        supersedes_list.append(target_ident)
-                    elif rel == "AMENDS":
-                        amends_list.append(target_ident)
+                # Use multi-hop lineage traversal across authoritative relationships
+                multihop = self.tpcg.get_multihop_lineage(saved_name)
+                supersedes_list = multihop.get("supersedes", [])
+                superseded_by_list = multihop.get("superseded_by", [])
+                amends_list = multihop.get("amends", [])
+                amended_by_list = multihop.get("amended_by", [])
+                is_superseded = multihop.get("is_superseded", False)
+                is_amended = multihop.get("is_amended", False)
+                policy_status = multihop.get("status", "ACTIVE")
+                governing_policy = multihop.get("governing_document_name") or orig_name
 
-                # Incoming edges to this document (checks if this document is superseded by something newer)
-                for pred in self.tpcg.graph.predecessors(saved_name):
-                    e_data = self.tpcg.graph.get_edge_data(pred, saved_name) or {}
-                    rel = e_data.get("relationship")
-                    source_data = self.tpcg.graph.nodes.get(pred, {})
-                    source_ident = source_data.get("document_identifier") or source_data.get("original_filename") or pred
-                    if rel == "SUPERSEDES":
-                        superseded_by_list.append(source_ident)
-                        contains_superseded = True
+                if is_superseded:
+                    contains_superseded = True
 
             annotated.append({
                 "passage_id": p.get("passage_id"),
@@ -423,7 +703,11 @@ class RetrieverChronoAnnotatorAgent:
                     "supersedes": supersedes_list,
                     "superseded_by": superseded_by_list,
                     "amends": amends_list,
-                    "is_superseded_warning": bool(superseded_by_list),
+                    "amended_by": amended_by_list,
+                    "has_amendments": is_amended or len(amended_by_list) > 0,
+                    "policy_status": policy_status,
+                    "governing_policy": governing_policy,
+                    "is_superseded_warning": is_superseded,
                 },
             })
 
