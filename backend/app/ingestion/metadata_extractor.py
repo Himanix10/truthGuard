@@ -30,6 +30,10 @@ class DocumentMetadata(BaseModel):
         default=None,
         description="Identifier of parent, prior, or superseded document referenced",
     )
+    document_status: str = Field(
+        default="ACTIVE",
+        description="Governance ratification status: ACTIVE or DRAFT",
+    )
 
 
 def is_plausible_date(value: str) -> bool:
@@ -92,9 +96,13 @@ def extract_title(text: str) -> Optional[str]:
         r"^(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)",
         r"^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}",
         r"^\d{4}-\d{2}-\d{2}",
+        r"^(?:document|policy)\s+(?:id|identifier|code|no\.?|number)\s*[:\-–]",
+        r"^(?:effective\s+date|circulated\s+date|proposed\s+effective\s+date|issue\s+date|issued\s+by|status|authority|version|scope)\s*[:\-–]",
+        r"^(?:effective|supreme\s*/\s*binding|board\s+approved|active|unratified)\b$",
+        r"^(?:authority\s+precedence\s+notice|adversarial\s+notice)\b",
     ]
 
-    for line in lines[:10]:
+    for idx, line in enumerate(lines[:12]):
         line_clean = re.sub(r"^[#*\s]+|[#*\s]+$", "", line).strip()
         if len(line_clean) < 3 or len(line_clean) > 120:
             continue
@@ -103,19 +111,30 @@ def extract_title(text: str) -> Optional[str]:
         # Avoid bullet points or numbered sections
         if re.match(r"^\d+\.\s+", line_clean):
             continue
+        # Join wrapped title continuation (e.g. '& Hiring Policy Handbook' or 'Directive' / 'Policy Overrides')
+        if idx + 1 < len(lines):
+            nxt = re.sub(r"^[#*\s]+|[#*\s]+$", "", lines[idx + 1]).strip()
+            if (
+                nxt
+                and len(line_clean) + 1 + len(nxt) <= 120
+                and not any(re.search(pat, nxt, re.IGNORECASE) for pat in skip_patterns)
+                and (nxt.startswith("&") or line_clean.endswith(("&", "-")) or len(nxt.split()) <= 3)
+                and not re.match(r"^(?:section|directive|chapter|\d+\.|\[)", nxt, re.IGNORECASE)
+            ):
+                line_clean = f"{line_clean} {nxt}".strip()
         return line_clean
 
     return None
 
 
 def extract_effective_date(text: str) -> Optional[str]:
-    """Extracts the effective date when explicitly defined."""
+    """Extracts the effective date when explicitly defined (excluding proposed future draft dates)."""
     if not text:
         return None
 
     patterns = [
-        r"(?:effective\s+date|effective\s+as\s+of|effective\s+from|takes\s+effect\s+on|in\s+effect\s+since|date\s+of\s+enforcement)\s*[:\-–]?\s*([A-Za-z0-9, \/\-\.]+?)(?=\s*(?:\n|\r|\.|\;|\(|\)|\||$))",
-        r"(?:^|\n)\s*effective\s*[:\-–\n]\s*([A-Za-z0-9, \/\-\.]+?)(?=\s*(?:\n|\r|\.|\;|\(|\)|\||$))",
+        r"(?<!proposed\s)(?:effective\s+date|effective\s+as\s+of|effective\s+from|takes\s+effect\s+on|in\s+effect\s+since|date\s+of\s+enforcement)\s*[:\-–]?\s*([A-Za-z0-9, \/\-\.]+?)(?=\s*(?:\n|\r|\.|\;|\(|\)|\||•|$))",
+        r"(?:^|\n)\s*effective\s*[:\-–\n]\s*([A-Za-z0-9, \/\-\.]+?)(?=\s*(?:\n|\r|\.|\;|\(|\)|\||•|$))",
     ]
     for pattern in patterns:
         match = re.search(pattern, text, re.IGNORECASE)
@@ -128,13 +147,13 @@ def extract_effective_date(text: str) -> Optional[str]:
 
 
 def extract_publication_or_issue_date(text: str) -> Optional[str]:
-    """Extracts publication, issue, release, or created date."""
+    """Extracts publication, issue, release, circulated, or created date."""
     if not text:
         return None
 
     patterns = [
-        r"(?:publication\s+date|published\s+date|published\s+on|issue\s+date|issued\s+on|date\s+of\s+issue|release\s+date|released\s+on|created\s+date)\s*[:\-–]?\s*([A-Za-z0-9, \/\-\.]+?)(?=\s*(?:\n|\r|\.|\;|\(|\)|\||$))",
-        r"(?:^|\n)\s*(?:date|issued|published)\s*[:\-–]\s*([A-Za-z0-9, \/\-\.]+?)(?=\s*(?:\n|\r|\.|\;|\(|\)|\||$))",
+        r"(?:publication\s+date|published\s+date|published\s+on|issue\s+date|issued\s+on|date\s+of\s+issue|release\s+date|released\s+on|circulated\s+date|circulated\s+on|created\s+date)\s*[:\-–]?\s*([A-Za-z0-9, \/\-\.]+?)(?=\s*(?:\n|\r|\.|\;|\(|\)|\||•|$))",
+        r"(?:^|\n|•)\s*(?:date|issued|published|circulated)\s*[:\-–]\s*([A-Za-z0-9, \/\-\.]+?)(?=\s*(?:\n|\r|\.|\;|\(|\)|\||•|$))",
     ]
     for pattern in patterns:
         match = re.search(pattern, text, re.IGNORECASE)
@@ -161,20 +180,30 @@ def extract_publication_or_issue_date(text: str) -> Optional[str]:
 
 
 def extract_version_number(text: str) -> Optional[str]:
-    """Extracts the version or revision number."""
+    """Extracts the document's own version or revision number without matching overridden references."""
     if not text:
         return None
 
-    patterns = [
-        r"(?:version|ver\.|v\.|revision|rev\.)\s*[:#\-–]?\s*([vV]?\d+(?:\.\d+)*(?:-[a-zA-Z0-9]+)?)",
-        r"(?:^|\n|\s)\b[vV](\d+\.\d+(?:\.\d+)?)\b",
+    header_text = text[:1200]
+    explicit_patterns = [
+        r"(?<!supersedes\s)(?<!replaces\s)(?<!amends\s)(?<!previous\s)(?<!prior\s)(?:version|ver\.|revision|rev\.)\s*[:#\-–]\s*([vV]?\d+(?:\.\d+)*(?:-[a-zA-Z0-9]+)?)",
+        r"(?:^|\n|•)\s*(?:version|ver\.|revision|rev\.)\s*[:#\-–]?\s*([vV]?\d+(?:\.\d+)*(?:-[a-zA-Z0-9]+)?)",
     ]
-    for pattern in patterns:
-        match = re.search(pattern, text, re.IGNORECASE)
+    for pattern in explicit_patterns:
+        match = re.search(pattern, header_text, re.IGNORECASE)
         if match:
             cand = match.group(1).strip()
             if re.search(r"\d", cand):
                 return cand
+
+    # Fallback: check document title lines only (first 4 non-empty lines, e.g. 'Handbook v4.0')
+    non_empty_lines = [ln.strip() for ln in header_text.splitlines() if ln.strip()][:5]
+    for line in non_empty_lines:
+        if re.search(r"\b(?:supersedes|overrides|replaces|amends|conflicts?|reverting|all\s+terms|authority\s+precedence|signed\s+by)\b", line, re.IGNORECASE):
+            continue
+        m = re.search(r"(?:^|\s|\()\b[vV](\d+\.\d+(?:\.\d+)?)\b", line)
+        if m:
+            return m.group(1).strip()
 
     return None
 
@@ -215,8 +244,8 @@ def extract_geographic_or_organizational_scope(text: str) -> Optional[str]:
 
     # 1. Explicit scope or department labels
     patterns = [
-        r"(?:geographic\s+scope|organizational\s+scope|scope|jurisdiction|applicability|applies\s+to|target\s+audience)\s*[:\-–]\s*([^\n\r;]+)",
-        r"(?:department|division)\s*[:\-–]\s*([^\n\r;]+)",
+        r"(?:geographic\s+scope|organizational\s+scope|scope|jurisdiction|applicability|applies\s+to|target\s+audience)\s*[:\-–]\s*([^\n\r;•]+)",
+        r"(?:department|division)\s*[:\-–]\s*([^\n\r;•]+)",
     ]
     for pattern in patterns:
         match = re.search(pattern, text, re.IGNORECASE)
@@ -273,13 +302,32 @@ def extract_appears_amendment_or_replacement(text: str) -> bool:
     return False
 
 
+def extract_document_status(text: str, fallback_filename: Optional[str] = None) -> str:
+    """Detects whether the document is an unratified DRAFT or an ACTIVE policy."""
+    header = (text or "")[:1000]
+    fname = fallback_filename or ""
+    if re.search(
+        r"(?:status\s*[:\-–]\s*draft\b|\bPENDING\s+BOARD\s+RATIFICATION\b|\bNOT\s+YET\s+(?:EFFECTIVE|RATIFIED)\b|\bADVERSARIAL\s+NOTICE\s*\(\s*DRAFT\s+STATUS\s*\)|\bv\d+\.\d+\s+DRAFT\b)",
+        header,
+        re.IGNORECASE,
+    ):
+        return "DRAFT"
+    if re.search(r"\b(?:DRAFT|UNRATIFIED)\b", fname, re.IGNORECASE):
+        return "DRAFT"
+    return "ACTIVE"
+
+
 def extract_referenced_parent_or_previous_policy_identifier(text: str) -> Optional[str]:
     """Extracts referenced parent, previous, or superseded policy identifier."""
     if not text:
         return None
 
+    stop_tokens = {
+        "the", "a", "an", "all", "this", "our", "existing", "it", "any", "issued",
+        "clauses", "conflicting", "terms", "section", "not", "in", "of", "status", "draft",
+    }
     patterns = [
-        r"(?:supersedes|replaces|amends|amendment\s+to|substitutes|overrides|revision\s+to)\s*(?:policy|document|standard|doc|id|code|no\.?)?\s*[:\-–]?\s*([A-Za-z0-9\-_./]+(?:-[A-Za-z0-9\-_./]+)*)",
+        r"(?:supersedes|replaces|amends|amendment\s+to|substitutes|overrides|reverts|revision\s+to)\s*(?:policy|document|standard|handbook|version|doc|id|code|no\.?)?\s*[:\-–]?\s*([A-Za-z0-9\-_./]+(?:-[A-Za-z0-9\-_./]+)*)",
         r"(?:previous\s+policy|prior\s+policy|parent\s+policy|preceding\s+policy|referenced\s+policy)\s*(?:identifier|id|number|code|no\.?)?\s*[:\-–]?\s*([A-Za-z0-9\-_./]+)",
         r"(?:replaces\s+version|previous\s+version)\s*[:\-–]?\s*([vV]?\d+(?:\.\d+)*(?:-[a-zA-Z0-9]+)?)",
     ]
@@ -287,7 +335,7 @@ def extract_referenced_parent_or_previous_policy_identifier(text: str) -> Option
         match = re.search(pattern, text, re.IGNORECASE)
         if match:
             cand = clean_matched_value(match.group(1))
-            if cand.lower() not in {"the", "a", "an", "all", "this", "our", "existing", "it"} and len(cand) > 1:
+            if cand.lower() not in stop_tokens and len(cand) > 1:
                 return cand
 
     return None
@@ -310,4 +358,5 @@ def extract_document_metadata(text: str, fallback_filename: Optional[str] = None
         geographic_or_organizational_scope=extract_geographic_or_organizational_scope(text),
         appears_amendment_or_replacement=extract_appears_amendment_or_replacement(text),
         referenced_parent_or_previous_policy_identifier=extract_referenced_parent_or_previous_policy_identifier(text),
+        document_status=extract_document_status(text, fallback_filename=fallback_filename),
     )

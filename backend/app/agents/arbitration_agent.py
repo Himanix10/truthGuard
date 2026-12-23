@@ -30,6 +30,8 @@ try:
     from app.agents.citation_validator import audit_citations_and_claims
     from app.graph.tpcg import TemporalProvenanceConflictGraph, to_json_safe
     from app.graph.conflict_detector import ConflictDetector
+    from app.storage.factory import build_storage_bundle
+    from app.storage.interfaces import AuditRecord, MetadataAuditStore
 except ImportError:
     from retriever_agent import RetrieverChronoAnnotatorAgent
     from synthesizer_agent import SynthesizerAgent
@@ -37,6 +39,8 @@ except ImportError:
     from citation_validator import audit_citations_and_claims
     from tpcg import TemporalProvenanceConflictGraph, to_json_safe
     from conflict_detector import ConflictDetector
+    from app.storage.factory import build_storage_bundle
+    from app.storage.interfaces import AuditRecord, MetadataAuditStore
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -88,6 +92,7 @@ class ArbitrationAgent:
         self,
         tpcg: Optional[TemporalProvenanceConflictGraph] = None,
         upload_dir: Optional[Path] = None,
+        metadata_audit: Optional[MetadataAuditStore] = None,
     ):
         self.upload_dir = upload_dir or (Path(__file__).resolve().parent.parent.parent / "uploads")
         if tpcg is None:
@@ -95,6 +100,13 @@ class ArbitrationAgent:
             self.tpcg.build_from_directory(self.upload_dir)
         else:
             self.tpcg = tpcg
+        if metadata_audit is not None:
+            self.metadata_audit: Optional[MetadataAuditStore] = metadata_audit
+        else:
+            try:
+                self.metadata_audit = build_storage_bundle().metadata_audit
+            except Exception:
+                self.metadata_audit = None
         self.retriever = RetrieverChronoAnnotatorAgent(tpcg=self.tpcg, upload_dir=self.upload_dir)
         self.synthesizer = SynthesizerAgent(tpcg=self.tpcg, upload_dir=self.upload_dir)
         self.critic = CriticAgent(tpcg=self.tpcg, upload_dir=self.upload_dir)
@@ -169,6 +181,7 @@ class ArbitrationAgent:
             draft_answer=draft_answer,
             passages=passages,
             citations=citations,
+            question=state.get("question"),
         )
         pruning_note = ""
         pruning_basis = ""
@@ -215,10 +228,13 @@ class ArbitrationAgent:
         citation_only_issues = [i for i in critic_issues if i.get("issue_type") in (
             "missing_or_incorrect_citation", "low_evidence_coverage", "unsupported_cited_claim", "unsupported_claim"
         )]
-        has_unsupported_attr = any(i.get("issue_type") == "unsupported_inquiry_attribute" for i in critic_issues)
+        has_unsupported_attr = any(
+            i.get("issue_type") in ("unsupported_inquiry_attribute", "answer_does_not_address_query")
+            for i in critic_issues
+        )
 
-        # ── Case 1: ABSTAIN — no evidence at all or unsupported attribute ─────────────
-        if critic_status == "ABSTAIN" or not is_supported or not passages:
+        # ── Case 1: ABSTAIN — no evidence at all, unsupported attribute, or off-topic answer ──
+        if critic_status == "ABSTAIN" or has_unsupported_attr or not is_supported or not passages:
             return {
                 "outcome": "ABSTAIN",
                 "final_answer": "",
@@ -491,17 +507,90 @@ class ArbitrationAgent:
 
         final_state = self.app.invoke(initial_state)
 
+        outcome = final_state.get("outcome", "ABSTAIN")
+        citations = final_state.get("citations", [])
+        conflicting_evidence = final_state.get("conflicting_evidence", [])
+        abstention_reason = final_state.get("abstention_reason", "")
+        resolution_basis = final_state.get("resolution_basis", "")
+        critic_status = final_state.get("critic_status", "ABSTAIN")
+        critic_issues = final_state.get("critic_issues", [])
+        temp_meta = final_state.get("temporal_provenance_metadata", {})
+
+        self._record_query_audit(
+            question=question,
+            outcome=outcome,
+            citations=citations,
+            passages=final_state.get("retrieved_passages", []),
+            conflicting_evidence=conflicting_evidence,
+            abstention_reason=abstention_reason,
+            resolution_basis=resolution_basis,
+            critic_status=critic_status,
+        )
+
         return {
             "question": question,
-            "outcome": final_state.get("outcome", "ABSTAIN"),
+            "outcome": outcome,
             "final_answer": final_state.get("final_answer", ""),
             "explanation": final_state.get("explanation", ""),
-            "citations": final_state.get("citations", []),
-            "conflicting_evidence": final_state.get("conflicting_evidence", []),
-            "abstention_reason": final_state.get("abstention_reason", ""),
-            "resolution_basis": final_state.get("resolution_basis", ""),
+            "citations": citations,
+            "conflicting_evidence": conflicting_evidence,
+            "abstention_reason": abstention_reason,
+            "resolution_basis": resolution_basis,
             "draft_answer": final_state.get("draft_answer", ""),
-            "critic_status": final_state.get("critic_status", "ABSTAIN"),
-            "critic_issues": final_state.get("critic_issues", []),
-            "temporal_provenance_metadata": final_state.get("temporal_provenance_metadata", {}),
+            "critic_status": critic_status,
+            "critic_issues": critic_issues,
+            "temporal_provenance_metadata": temp_meta,
         }
+
+    def _record_query_audit(
+        self,
+        question: str,
+        outcome: str,
+        citations: List[Dict[str, Any]],
+        passages: List[Dict[str, Any]],
+        conflicting_evidence: List[Dict[str, Any]],
+        abstention_reason: str,
+        resolution_basis: str,
+        critic_status: str,
+    ) -> None:
+        """Persist every RESOLVED, CONFLICT, or ABSTAIN verdict to MetadataAuditStore."""
+        if self.metadata_audit is None:
+            return
+        try:
+            doc_ids_set = []
+            seen = set()
+            for item in list(citations or []) + list(passages or []):
+                if not isinstance(item, dict):
+                    continue
+                meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+                candidate = (
+                    meta.get("document_identifier")
+                    or item.get("saved_filename")
+                    or item.get("filename")
+                    or item.get("document")
+                    or item.get("original_filename")
+                )
+                if candidate and candidate not in seen:
+                    seen.add(candidate)
+                    doc_ids_set.append(str(candidate))
+
+            normalized_verdict = outcome if outcome in ("RESOLVED", "CONFLICT", "ABSTAIN") else None
+            self.metadata_audit.append_audit_record(
+                AuditRecord(
+                    audit_id="",
+                    event_type="QUERY_VERDICT",
+                    verdict=normalized_verdict,
+                    doc_ids=doc_ids_set,
+                    query_text=question,
+                    payload={
+                        "critic_status": critic_status,
+                        "resolution_basis": resolution_basis,
+                        "abstention_reason": abstention_reason,
+                        "citations_count": len(citations or []),
+                        "conflicts_count": len(conflicting_evidence or []),
+                    },
+                )
+            )
+        except Exception:
+            # Never fail an arbitration response because audit logging errored
+            pass

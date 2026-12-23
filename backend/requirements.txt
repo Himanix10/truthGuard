@@ -2,9 +2,12 @@ fastapi
 uvicorn[standard]
 python-multipart
 PyMuPDF
+pypdf
+fpdf2
 networkx
 langgraph
 google-genai
 python-dotenv
 fastembed
+boto3
 

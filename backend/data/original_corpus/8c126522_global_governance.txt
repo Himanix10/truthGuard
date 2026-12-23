@@ -1,0 +1,8 @@
+Document Title: Global Data Governance Policy
+Doc ID: DG-GLOBAL-001
+Version: 1.0
+Scope: Global
+Published Date: January 10, 2024
+Effective as of: February 1, 2024
+
+Data governance principles across all regions.

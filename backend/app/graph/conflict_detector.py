@@ -59,6 +59,12 @@ RULE_TOPIC_PATTERNS = {
     "governance_compliance": [
         r"\b(?:governance|compliance|regulatory|gdpr|hipaa|data\s+protection)\b",
     ],
+    "byod_mobile": [
+        r"\b(?:byod|mobile|smartphone|unmanaged\s+device|personal\s+device|email\s+caching)\b",
+    ],
+    "generative_ai": [
+        r"\b(?:generative\s+ai|genai|saas\s+ai|ai\s+coding|llm)\b",
+    ],
 }
 
 
@@ -334,9 +340,15 @@ class ConflictDetector:
         # -------------------------------------------------------------
         # Check Scope Divergence
         # -------------------------------------------------------------
+        def _norm_scope(val: str) -> str:
+            low = val.strip().lower()
+            if low in {"global", "all global offices", "all offices", "worldwide", "enterprise-wide", "company-wide"}:
+                return "GLOBAL"
+            return val.strip().upper()
+
         scope_a = (node_a.get("scope") or "").strip()
         scope_b = (node_b.get("scope") or "").strip()
-        scopes_differ = bool(scope_a and scope_b and scope_a.upper() != scope_b.upper())
+        scopes_differ = bool(scope_a and scope_b and _norm_scope(scope_a) != _norm_scope(scope_b))
         scope_unclear = bool(not scope_a or not scope_b)
 
         # -------------------------------------------------------------

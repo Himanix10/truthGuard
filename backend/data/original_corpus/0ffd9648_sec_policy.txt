@@ -1,0 +1,10 @@
+Global Information Security Policy
+Policy ID: POL-SEC-2025-009
+Version: 3.2
+Effective Date: 2025-02-01
+Issue Date: 2025-01-15
+Scope: Global
+
+1. Purpose
+This policy supersedes POL-SEC-2022-001 and replaces Security Standard STD-04.
+All corporate assets must adhere to established encryption rules.

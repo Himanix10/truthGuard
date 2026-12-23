@@ -19,7 +19,9 @@ interface UploadedDoc {
 interface Citation {
   citation_id: number;
   filename: string;
+  saved_filename?: string;
   document_title?: string;
+  document_identifier?: string;
   effective_or_issue_date?: string;
   quoted_snippet?: string;
 }
@@ -29,6 +31,27 @@ interface ConflictItem {
   description?: string;
   evidence?: string;
   severity?: string;
+}
+
+interface StorageStatus {
+  backend: "local" | "aws" | string;
+  adapters: {
+    DocumentStore: string;
+    GraphSnapshotStore: string;
+    MetadataAuditStore: string;
+  };
+  targets: {
+    store_dir?: string;
+    sqlite_db?: string;
+    bucket?: string | null;
+    metadata_table?: string | null;
+    audit_table?: string | null;
+    snapshot_target?: string | null;
+  };
+  last_snapshot_id?: string | null;
+  last_snapshot_at?: string | null;
+  snapshot_source?: string | null;
+  snapshots_count?: number;
 }
 
 interface AskResult {
@@ -254,6 +277,33 @@ function computeGraphLayout(nodes: GraphNode[], edges: GraphEdge[], width = 860,
   return pos;
 }
 
+function formatReadableProvenance(text: string): string {
+  if (!text) return "";
+  return text
+    .replace(/\b[0-9a-f]{8}_(?=[A-Za-z0-9])/gi, "")
+    .replace(/_{2,}/g, " ")
+    .replace(/\.pdf'/g, ".pdf'")
+    .trim();
+}
+
+function renderInlineAnswer(text: string) {
+  const parts = text.split(/(\[\d+\])/g);
+  return parts.map((part, idx) => {
+    const m = part.match(/^\[(\d+)\]$/);
+    if (m) {
+      return (
+        <sup
+          key={idx}
+          className="inline-flex items-center justify-center ml-0.5 mr-0.5 px-1.5 py-0.5 rounded-md bg-emerald-100 text-[#0d4a3e] font-bold text-[10px] leading-none border border-emerald-200/80 align-baseline"
+        >
+          {m[1]}
+        </sup>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
 // ─── Small UI Components ──────────────────────────────────────────────────────
 
 function Spinner({ size = "h-4 w-4" }: { size?: string }) {
@@ -353,8 +403,10 @@ export default function Home() {
   // ── Navigation Tab ──
   const [activeTab, setActiveTab] = useState<"ask" | "compare">("ask");
 
-  // ── Connection ──
+  // ── Connection & Storage Status ──
   const [connectionStatus, setConnectionStatus] = useState<"checking" | "connected" | "disconnected">("checking");
+  const [storageStatus, setStorageStatus] = useState<StorageStatus | null>(null);
+  const [showStorageDetails, setShowStorageDetails] = useState(false);
   const [isLoadingConnection, setIsLoadingConnection] = useState(true);
 
   // ── Upload ──
@@ -363,6 +415,7 @@ export default function Home() {
   const [isDragging, setIsDragging] = useState(false);
   const [uploadFeedback, setUploadFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [uploadedDocs, setUploadedDocs] = useState<UploadedDoc[]>([]);
+  const [docSearch, setDocSearch] = useState("");
   const [isLoadingDocs, setIsLoadingDocs] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -380,6 +433,8 @@ export default function Home() {
   const [selectedGraphNodeId, setSelectedGraphNodeId] = useState<string | null>(null);
   const [isRebuildingGraph, setIsRebuildingGraph] = useState(false);
   const [graphFilter, setGraphFilter] = useState<string>("ALL");
+  const [showConnectedOnly, setShowConnectedOnly] = useState<boolean>(true);
+  const [graphZoom, setGraphZoom] = useState<number>(1);
   const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
@@ -387,27 +442,30 @@ export default function Home() {
   const [question, setQuestion] = useState("");
   const [isAsking, setIsAsking] = useState(false);
   const [askResult, setAskResult] = useState<AskResult | null>(null);
+  const [askLatencyMs, setAskLatencyMs] = useState<number | null>(null);
+  const [showProvenanceDetails, setShowProvenanceDetails] = useState<boolean>(false);
+  const [expandedCitations, setExpandedCitations] = useState<Record<number, boolean>>({});
   const [askError, setAskError] = useState<string | null>(null);
 
   // ── Demo Questions ──
   const DEMO_CASES = [
     {
-      id: "vande-bharat",
-      label: "Vande Bharat entitlement",
+      id: "vpn-ztna",
+      label: "VPN & ZTNA rules",
       dotColor: "bg-emerald-500",
-      question: "Can Central Government employees travel by Vande Bharat Express on official tours, and what travel entitlement applies?",
+      question: "What is the current maximum VPN or ZTNA session timeout and tunneling requirement for remote employees?",
     },
     {
-      id: "conflict-limits",
-      label: "Conflicting documents",
+      id: "byod-conflict",
+      label: "BYOD email conflict",
       dotColor: "bg-amber-500",
-      question: "If two policy documents contain different travel limits, which one should apply?",
+      question: "Are employees allowed to sync and cache corporate email on personal smartphones or is local caching prohibited?",
     },
     {
-      id: "not-enough",
-      label: "Not enough evidence",
+      id: "unsupported-topic",
+      label: "Unsupported topic",
       dotColor: "bg-slate-400",
-      question: "Can you answer a question if the uploaded documents do not contain enough evidence?",
+      question: "What post-quantum lattice key escrow parameters are mandated for satellite orbital telemetry downlinks?",
     },
   ];
 
@@ -427,6 +485,9 @@ export default function Home() {
         const data = await resp.json().catch(() => null);
         if (resp.ok && data?.status === "healthy") {
           connected = true;
+          if (data?.storage) {
+            setStorageStatus(data.storage as StorageStatus);
+          }
           break;
         }
       } catch {
@@ -507,6 +568,7 @@ export default function Home() {
         }
         const newPos = computeGraphLayout(rawNodes, rawEdges);
         setNodePositions(newPos);
+        await checkConnection();
       } else {
         await fetchGraphData();
       }
@@ -527,10 +589,12 @@ export default function Home() {
   const handleSvgMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
     if (!draggingNodeId || !svgRef.current) return;
     const rect = svgRef.current.getBoundingClientRect();
-    const scaleX = 860 / rect.width;
-    const scaleY = 480 / rect.height;
-    const x = Math.max(45, Math.min(815, (e.clientX - rect.left) * scaleX));
-    const y = Math.max(40, Math.min(440, (e.clientY - rect.top) * scaleY));
+    const vbW = 860 / graphZoom;
+    const vbH = 480 / graphZoom;
+    const vbX = (860 - vbW) / 2;
+    const vbY = (480 - vbH) / 2;
+    const x = Math.max(45, Math.min(815, vbX + ((e.clientX - rect.left) / rect.width) * vbW));
+    const y = Math.max(40, Math.min(440, vbY + ((e.clientY - rect.top) / rect.height) * vbH));
     setNodePositions((prev) => ({
       ...prev,
       [draggingNodeId]: { x, y },
@@ -594,7 +658,10 @@ export default function Home() {
     if (!q) return;
     setIsAsking(true);
     setAskResult(null);
+    setAskLatencyMs(null);
+    setExpandedCitations({});
     setAskError(null);
+    const t0 = performance.now();
     try {
       const resp = await fetch(`${BACKEND_URL}/ask`, {
         method: "POST",
@@ -603,7 +670,10 @@ export default function Home() {
       });
       const data = await resp.json().catch(() => null);
       if (resp.ok && data?.status === "success") {
-        setAskResult(data as AskResult);
+        const res = data as AskResult;
+        setAskLatencyMs(Math.round(performance.now() - t0));
+        setShowProvenanceDetails(res.outcome !== "RESOLVED");
+        setAskResult(res);
       } else {
         setAskError(data?.detail ?? "The backend returned an unexpected error.");
       }
@@ -690,31 +760,150 @@ export default function Home() {
   };
 
   return (
-    <div className="min-h-screen bg-[radial-gradient(ellipse_at_top_left,_var(--tw-gradient-stops))] from-teal-50/60 via-slate-50 to-orange-50/40 py-8 px-4 sm:px-8 flex justify-center items-start font-sans text-slate-800 antialiased">
-      <main className="w-full max-w-6xl bg-white rounded-[32px] shadow-[0_25px_60px_-15px_rgba(0,0,0,0.06)] border border-slate-200/80 p-6 sm:p-10 space-y-7">
+    <div className="min-h-screen bg-[radial-gradient(ellipse_at_top_left,_var(--tw-gradient-stops))] from-teal-50/75 via-slate-50 to-orange-50/40 py-6 sm:py-10 px-3 sm:px-8 flex justify-center items-start font-sans text-slate-800 antialiased">
+      <main className="w-full max-w-6xl bg-white/95 backdrop-blur-sm rounded-[28px] shadow-[0_24px_64px_-16px_rgba(13,74,62,0.09),0_4px_20px_-4px_rgba(15,23,42,0.04)] border border-slate-200/80 p-5 sm:p-9 space-y-6">
         
         {/* ── Top Header ── */}
-        <header className="flex items-center justify-between pb-2">
-          <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-lg bg-[#0d4a3e] flex items-center justify-center text-white shadow-2xs">
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <header className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#0d4a3e] to-[#136353] flex items-center justify-center text-white shadow-sm ring-1 ring-[#0d4a3e]/20">
+              <svg className="w-4.5 h-4.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
               </svg>
             </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="font-bold text-slate-900 text-base tracking-tight">TruthGuard</span>
-              <span className="text-slate-400 font-normal text-xs">Chronos</span>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-slate-900 text-base tracking-tight">TruthGuard</span>
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-50 text-[#0d4a3e] border border-emerald-200/80">
+                  Chronos
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-400 hidden sm:block">
+                Temporal Provenance Conflict Graph &amp; Policy Arbitrator
+              </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {storageStatus && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShowStorageDetails((v) => !v)}
+                  title="Read-only Storage Backend Status — click to inspect adapters"
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border transition-colors ${
+                    storageStatus.backend === "aws"
+                      ? "bg-amber-50/90 border-amber-200 text-amber-900 hover:bg-amber-100/70"
+                      : "bg-slate-50 border-slate-200/90 text-slate-700 hover:bg-slate-100/80"
+                  }`}
+                >
+                  <svg className="w-3.5 h-3.5 text-[#0d4a3e]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4" />
+                  </svg>
+                  <span className="font-mono text-[11px] font-bold uppercase text-[#0d4a3e]">
+                    {storageStatus.backend}
+                  </span>
+                  <span className="text-slate-300 hidden sm:inline">·</span>
+                  <span className="text-[11px] text-slate-500 hidden sm:inline truncate max-w-[140px]">
+                    {storageStatus.backend === "aws"
+                      ? storageStatus.targets.bucket || "s3-policy-bucket"
+                      : storageStatus.targets.sqlite_db || "local_store"}
+                  </span>
+                  {storageStatus.last_snapshot_id && (
+                    <>
+                      <span className="text-slate-300 hidden md:inline">·</span>
+                      <span className="text-[10px] font-mono text-slate-400 hidden md:inline">
+                        {storageStatus.last_snapshot_id.length > 16
+                          ? storageStatus.last_snapshot_id.slice(0, 16) + "…"
+                          : storageStatus.last_snapshot_id}
+                      </span>
+                    </>
+                  )}
+                </button>
+
+                {showStorageDetails && (
+                  <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl bg-white border border-slate-200 shadow-xl p-4 z-40 text-xs space-y-3">
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                      <div>
+                        <p className="font-bold text-slate-900">Storage Adapter Mode (Read-Only)</p>
+                        <p className="text-[11px] text-slate-400">
+                          Controlled via <code className="font-mono text-[#0d4a3e]">STORAGE_BACKEND={storageStatus.backend}</code>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowStorageDetails(false)}
+                        className="text-slate-400 hover:text-slate-600 px-1"
+                      >
+                        ✕
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5 bg-slate-50/80 p-2.5 rounded-xl border border-slate-100">
+                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Active Adapters</p>
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-slate-500 font-mono">DocumentStore</span>
+                        <span className="font-semibold text-slate-800 font-mono">{storageStatus.adapters.DocumentStore}</span>
+                      </div>
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-slate-500 font-mono">GraphSnapshotStore</span>
+                        <span className="font-semibold text-slate-800 font-mono">{storageStatus.adapters.GraphSnapshotStore}</span>
+                      </div>
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-slate-500 font-mono">MetadataAuditStore</span>
+                        <span className="font-semibold text-slate-800 font-mono">{storageStatus.adapters.MetadataAuditStore}</span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1 text-[11px]">
+                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Targets &amp; Last Snapshot</p>
+                      {storageStatus.backend === "aws" ? (
+                        <>
+                          <p className="text-slate-600"><span className="text-slate-400">S3 Bucket:</span> <span className="font-mono text-slate-800">{storageStatus.targets.bucket || "—"}</span></p>
+                          <p className="text-slate-600"><span className="text-slate-400">Metadata Table:</span> <span className="font-mono text-slate-800">{storageStatus.targets.metadata_table || "—"}</span></p>
+                          <p className="text-slate-600"><span className="text-slate-400">Audit Table:</span> <span className="font-mono text-slate-800">{storageStatus.targets.audit_table || "—"}</span></p>
+                          <p className="text-slate-600"><span className="text-slate-400">Snapshot Store:</span> <span className="font-mono text-slate-800">{storageStatus.targets.snapshot_target || "—"}</span></p>
+                        </>
+                      ) : (
+                        <>
+                          <p className="text-slate-600"><span className="text-slate-400">Directory:</span> <span className="font-mono text-slate-800">{storageStatus.targets.store_dir || "local_store"}</span></p>
+                          <p className="text-slate-600"><span className="text-slate-400">Audit DB:</span> <span className="font-mono text-slate-800">{storageStatus.targets.sqlite_db || "truthguard.db"}</span></p>
+                        </>
+                      )}
+                      <p className="text-slate-600 pt-1">
+                        <span className="text-slate-400">Last Snapshot:</span>{" "}
+                        <span className="font-mono font-semibold text-[#0d4a3e]">
+                          {storageStatus.last_snapshot_id || "none"}
+                        </span>
+                        {storageStatus.snapshot_source && (
+                          <span className="text-slate-400"> ({storageStatus.snapshot_source})</span>
+                        )}
+                      </p>
+                      {storageStatus.last_snapshot_at && (
+                        <p className="text-slate-500 font-mono text-[10px]">
+                          Timestamp: {new Date(storageStatus.last_snapshot_at).toLocaleString()}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {graphNodes.length > 0 && (
+              <span className="hidden md:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-slate-50 border border-slate-200/80 text-slate-600 tabular-nums">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#0d4a3e]" />
+                {graphNodes.length} policies · {graphEdges.length} links
+              </span>
+            )}
+
             <span
               className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border ${
                 connectionStatus === "connected"
-                  ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                  ? "bg-emerald-50/90 border-emerald-200 text-emerald-800"
                   : connectionStatus === "checking"
-                  ? "bg-amber-50 border-amber-200 text-amber-700"
-                  : "bg-rose-50 border-rose-200 text-rose-700"
+                  ? "bg-amber-50 border-amber-200 text-amber-800"
+                  : "bg-rose-50 border-rose-200 text-rose-800"
               }`}
             >
               <span
@@ -729,14 +918,14 @@ export default function Home() {
               {connectionStatus === "connected"
                 ? "Server online"
                 : connectionStatus === "checking"
-                ? "Checking..."
+                ? "Checking…"
                 : "Server offline"}
             </span>
 
             <button
               onClick={checkConnection}
               disabled={isLoadingConnection}
-              className="px-3 py-1 text-xs font-medium rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors shadow-2xs disabled:opacity-50"
+              className="px-3 py-1 text-xs font-medium rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors shadow-sm disabled:opacity-50"
             >
               Retry
             </button>
@@ -744,19 +933,24 @@ export default function Home() {
         </header>
 
         {/* ── Hero Heading ── */}
-        <section className="space-y-1.5 pt-1">
-          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 leading-[1.15]">
-            Ask your policies.<br />
-            Get answers you can trace.
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500 max-w-xl leading-relaxed">
-            Upload policy documents, then ask a question. Every answer is cited, challenged and
-            checked for conflicts between versions.
-          </p>
+        <section className="flex flex-col md:flex-row md:items-end justify-between gap-4 pt-1">
+          <div className="space-y-2">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#0d4a3e] bg-emerald-50/80 border border-emerald-200/70 px-2.5 py-0.5 rounded-full">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+              4-Stage Verified Policy Intelligence
+            </div>
+            <h1 className="text-3xl sm:text-[38px] font-extrabold tracking-tight text-slate-900 leading-[1.12]">
+              Ask your policies. <span className="text-[#0d4a3e]">Trace every rule.</span>
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 max-w-2xl leading-relaxed">
+              Upload enterprise policies, then ask any scenario. Every response is grounded in verbatim citations,
+              challenged for hallucinations, and resolved across explicit supersession chains.
+            </p>
+          </div>
         </section>
 
         {/* ── Navigation Tabs ── */}
-        <div className="flex border-b border-slate-200 gap-4 sm:gap-6 pt-1">
+        <div className="flex border-b border-slate-200/90 gap-6">
           <button
             onClick={() => setActiveTab("ask")}
             className={`pb-3 px-1 text-xs sm:text-sm font-bold flex items-center gap-2 border-b-2 transition-all ${
@@ -768,7 +962,7 @@ export default function Home() {
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
             </svg>
-            Ask Policies & Verify
+            Ask Policies &amp; Verify
           </button>
 
           <button
@@ -783,8 +977,8 @@ export default function Home() {
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
             </svg>
             Compare Two Documents
-            <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full uppercase tracking-wider">
-              Feature
+            <span className="text-[10px] font-semibold bg-emerald-50 text-[#0d4a3e] border border-emerald-200 px-2 py-0.5 rounded-full">
+              Diff Audit
             </span>
           </button>
         </div>
@@ -796,11 +990,14 @@ export default function Home() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           
           {/* ── LEFT: Documents Card ── */}
-          <div className="lg:col-span-4 border border-slate-200 rounded-2xl p-5 bg-white space-y-4">
+          <div className="lg:col-span-4 border border-slate-200/90 rounded-2xl p-5 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.03),0_8px_24px_-12px_rgba(13,74,62,0.08)] space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-slate-900">Documents</h2>
-              <span className="text-xs text-slate-400 font-normal">
-                {uploadedDocs.length} uploaded
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-[#0d4a3e]" />
+                <h2 className="text-sm font-bold text-slate-900">Policy Corpus</h2>
+              </div>
+              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 tabular-nums">
+                {uploadedDocs.length} docs
               </span>
             </div>
 
@@ -823,33 +1020,33 @@ export default function Home() {
                   setIsDragging(false);
                   if (e.dataTransfer.files?.[0]) validateAndSetFile(e.dataTransfer.files[0]);
                 }}
-                className={`border-2 border-dashed rounded-xl p-8 flex flex-col items-center justify-center text-center cursor-pointer transition-colors ${
+                className={`border-2 border-dashed rounded-xl p-6 flex flex-col items-center justify-center text-center cursor-pointer transition-all ${
                   isDragging
-                    ? "border-emerald-400 bg-emerald-50/50"
-                    : "border-emerald-300/80 bg-emerald-50/20 hover:bg-emerald-50/40"
+                    ? "border-emerald-500 bg-emerald-50/70 scale-[1.01]"
+                    : "border-emerald-300/80 bg-gradient-to-b from-emerald-50/40 to-white hover:border-[#0d4a3e]/60 hover:bg-emerald-50/40"
                 }`}
               >
-                <div className="w-8 h-8 rounded-full flex items-center justify-center text-emerald-700 mb-1">
+                <div className="w-10 h-10 rounded-full bg-emerald-100/80 flex items-center justify-center text-[#0d4a3e] mb-2 shadow-sm">
                   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
                   </svg>
                 </div>
-                <p className="text-xs font-semibold text-slate-800">Drop files here</p>
-                <p className="text-[11px] text-slate-400 mt-0.5 mb-3">PDF or TXT</p>
+                <p className="text-xs font-bold text-slate-800">Drop a policy document here</p>
+                <p className="text-[11px] text-slate-400 mt-0.5 mb-3">Supports PDF &amp; plain text (.txt)</p>
                 <button
                   type="button"
                   onClick={(e) => { e.stopPropagation(); fileInputRef.current?.click(); }}
-                  className="px-3.5 py-1 text-xs font-medium rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 shadow-2xs"
+                  className="px-3.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 shadow-sm transition-colors"
                 >
                   Browse files
                 </button>
               </div>
             ) : (
-              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
+              <div className="p-3.5 bg-emerald-50/40 border border-emerald-200 rounded-xl space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-slate-900 truncate">{selectedFile.name}</p>
-                    <p className="text-[11px] text-slate-400">{(selectedFile.size / 1024).toFixed(1)} KB</p>
+                    <p className="text-[11px] text-slate-500 tabular-nums">{(selectedFile.size / 1024).toFixed(1)} KB</p>
                   </div>
                   <button
                     onClick={handleRemoveFile}
@@ -862,71 +1059,148 @@ export default function Home() {
                 <button
                   onClick={handleUpload}
                   disabled={isUploading}
-                  className="w-full py-1.5 text-xs font-semibold rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white flex items-center justify-center gap-1.5 shadow-2xs disabled:opacity-50"
+                  className="w-full py-2 text-xs font-semibold rounded-lg bg-[#0d4a3e] hover:bg-[#09392f] text-white flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50 transition-colors"
                 >
-                  {isUploading ? <><Spinner size="h-3 w-3" /> Uploading…</> : "Upload Document"}
+                  {isUploading ? <><Spinner size="h-3.5 w-3.5" /> Uploading &amp; indexing…</> : "Upload & Index Document"}
                 </button>
               </div>
             )}
 
             {uploadFeedback && (
-              <p
-                className={`text-[11px] font-medium leading-relaxed ${
-                  uploadFeedback.type === "success" ? "text-emerald-700" : "text-rose-700"
+              <div
+                className={`p-2.5 rounded-lg border text-[11px] font-medium leading-relaxed ${
+                  uploadFeedback.type === "success"
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                    : "bg-rose-50 border-rose-200 text-rose-800"
                 }`}
               >
                 {uploadFeedback.message}
-              </p>
+              </div>
             )}
 
             {/* Uploaded Documents List */}
-            {uploadedDocs.length > 0 && (
-              <div className="pt-1 space-y-1.5">
-                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">
-                  Uploaded List ({uploadedDocs.length})
-                </p>
-                <ul className="space-y-1 max-h-36 overflow-y-auto pr-1">
-                  {uploadedDocs.map((doc, idx) => (
-                    <li
-                      key={idx}
-                      className="text-xs text-slate-700 truncate py-1 px-2 rounded-md bg-slate-50 border border-slate-100 flex items-center gap-1.5"
-                      title={doc.filename}
-                    >
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 flex-shrink-0" />
-                      <span className="truncate">{doc.filename}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
+            {uploadedDocs.length > 0 && (() => {
+              const filteredDocs = docSearch.trim()
+                ? uploadedDocs.filter((d) => d.filename.toLowerCase().includes(docSearch.trim().toLowerCase()))
+                : uploadedDocs;
+              return (
+                <div className="pt-2 border-t border-slate-100 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                      Indexed Corpus ({filteredDocs.length}{docSearch.trim() ? ` of ${uploadedDocs.length}` : ""})
+                    </p>
+                  </div>
+
+                  {uploadedDocs.length > 6 && (
+                    <div className="relative">
+                      <input
+                        type="text"
+                        value={docSearch}
+                        onChange={(e) => setDocSearch(e.target.value)}
+                        placeholder="Filter documents…"
+                        className="w-full text-xs pl-7 pr-6 py-1.5 rounded-lg border border-slate-200 bg-slate-50/70 placeholder-slate-400 focus:outline-none focus:bg-white focus:ring-1 focus:ring-[#0d4a3e] focus:border-[#0d4a3e]"
+                      />
+                      <svg className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                      </svg>
+                      {docSearch && (
+                        <button
+                          onClick={() => setDocSearch("")}
+                          className="absolute right-2 top-1.5 text-[11px] text-slate-400 hover:text-slate-600"
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  <ul className="space-y-1 max-h-48 overflow-y-auto pr-1 custom-scrollbar">
+                    {filteredDocs.map((doc, idx) => {
+                      const ext = doc.filename.split(".").pop()?.toUpperCase() || "DOC";
+                      const nodeId = doc.saved_filename || doc.filename;
+                      const isFocused = selectedGraphNodeId === nodeId;
+                      return (
+                        <li key={idx}>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedGraphNodeId(nodeId)}
+                            className={`w-full text-left text-xs py-1.5 px-2.5 rounded-lg border flex items-center gap-2 transition-colors ${
+                              isFocused
+                                ? "bg-emerald-50 border-emerald-300 text-[#0d4a3e] font-semibold"
+                                : "bg-slate-50/70 border-slate-100 hover:bg-slate-100/80 text-slate-700"
+                            }`}
+                            title={doc.filename}
+                          >
+                            <span
+                              className={`text-[9px] font-bold px-1.5 py-0.5 rounded uppercase flex-shrink-0 ${
+                                ext === "PDF"
+                                  ? "bg-emerald-100/80 text-[#0d4a3e]"
+                                  : "bg-slate-200/80 text-slate-600"
+                              }`}
+                            >
+                              {ext}
+                            </span>
+                            <span className="truncate">{doc.filename}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              );
+            })()}
           </div>
 
           {/* ── RIGHT: Ask a Question Card ── */}
-          <div className="lg:col-span-8 border border-slate-200 rounded-2xl p-5 bg-white space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-slate-900">Ask a question</h2>
-              <span className="text-xs text-slate-400 font-normal hidden sm:inline">
-                Retrieve · Synthesize · Critique · Arbitrate
-              </span>
+          <div className="lg:col-span-8 border border-slate-200/90 rounded-2xl p-5 sm:p-6 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.03),0_8px_24px_-12px_rgba(13,74,62,0.08)] space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-[#0d4a3e]" />
+                <h2 className="text-sm font-bold text-slate-900">Ask a question</h2>
+              </div>
+
+              <div className="hidden sm:flex items-center gap-1 text-[11px]">
+                {(["Retrieve", "Synthesize", "Critique", "Arbitrate"] as const).map((stage, i) => (
+                  <span key={stage} className="inline-flex items-center gap-1">
+                    <span
+                      className={`px-2 py-0.5 rounded-full font-medium transition-colors ${
+                        isAsking
+                          ? "bg-emerald-50 text-[#0d4a3e] border border-emerald-200 animate-pulse"
+                          : askResult
+                          ? "bg-emerald-50/70 text-[#0d4a3e]"
+                          : "text-slate-400"
+                      }`}
+                    >
+                      {stage}
+                    </span>
+                    {i < 3 && <span className="text-slate-300">→</span>}
+                  </span>
+                ))}
+              </div>
             </div>
 
             {/* Input area */}
             <div className="space-y-3">
-              <textarea
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) handleAsk();
-                }}
-                rows={4}
-                placeholder="What are the rules for travel by Vande Bharat Express on official tour?"
-                className="w-full text-sm p-4 rounded-xl border border-slate-200 bg-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-600 focus:border-emerald-600 resize-none min-h-[140px] leading-relaxed text-slate-800"
-              />
+              <div className="relative">
+                <textarea
+                  value={question}
+                  onChange={(e) => setQuestion(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) handleAsk();
+                  }}
+                  rows={4}
+                  placeholder="Ask about leave carry-over, RTO distance mandates, travel limits, or conflicting policy clauses..."
+                  className="w-full text-sm p-4 rounded-xl border border-slate-200 bg-slate-50/40 placeholder-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#0d4a3e]/15 focus:border-[#0d4a3e] resize-none min-h-[128px] leading-relaxed text-slate-800 transition-all"
+                />
+                <span className="hidden sm:block absolute bottom-2.5 right-3 text-[10px] text-slate-400 pointer-events-none">
+                  Ctrl + Enter to run
+                </span>
+              </div>
 
               {/* Bottom bar with Try buttons & Submit */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-xs text-slate-400 font-normal mr-1">Try</span>
+                  <span className="text-[11px] font-medium text-slate-400 mr-1">Try:</span>
                   {DEMO_CASES.map((d) => (
                     <button
                       key={d.id}
@@ -934,7 +1208,7 @@ export default function Home() {
                         setQuestion(d.question);
                         handleAsk(d.question);
                       }}
-                      className="px-3 py-1.5 rounded-full border border-slate-200 bg-white hover:border-slate-300 text-xs text-slate-700 flex items-center gap-1.5 transition-colors font-normal shadow-2xs"
+                      className="px-3 py-1.5 rounded-full border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-xs text-slate-700 flex items-center gap-1.5 transition-all font-medium shadow-sm"
                     >
                       <span className={`w-2 h-2 rounded-full ${d.dotColor}`} />
                       {d.label}
@@ -945,14 +1219,19 @@ export default function Home() {
                 <button
                   onClick={() => handleAsk()}
                   disabled={isAsking || !question.trim() || connectionStatus !== "connected"}
-                  className="px-5 py-2.5 rounded-xl bg-[#6b9080] hover:bg-[#587c6e] text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors shadow-xs disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap self-end sm:self-auto"
+                  className="px-5 py-2.5 rounded-xl bg-[#0d4a3e] hover:bg-[#09392f] text-white text-xs font-semibold flex items-center justify-center gap-2 transition-all shadow-sm hover:shadow disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap self-end sm:self-auto"
                 >
                   {isAsking ? (
                     <>
-                      <Spinner size="h-3.5 w-3.5" /> Analyzing…
+                      <Spinner size="h-3.5 w-3.5" /> Verifying across corpus…
                     </>
                   ) : (
-                    "Ask TruthGuard"
+                    <>
+                      <span>Ask TruthGuard</span>
+                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
+                      </svg>
+                    </>
                   )}
                 </button>
               </div>
@@ -960,128 +1239,239 @@ export default function Home() {
 
             {/* Error Message */}
             {askError && (
-              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700">
+              <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700">
                 {askError}
               </div>
             )}
 
-            {/* Results Section */}
-            {askResult && !isAsking && (
-              <div className="space-y-4 pt-3 border-t border-slate-100">
-                <div
-                  className={`rounded-2xl border p-5 space-y-3 ${
-                    askResult.outcome === "RESOLVED"
-                      ? "bg-emerald-50/60 border-emerald-200"
-                      : askResult.outcome === "CONFLICT"
-                      ? "bg-amber-50/60 border-amber-200"
-                      : "bg-slate-100/70 border-slate-300"
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <OutcomeBadge outcome={askResult.outcome} />
-                    <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700 shadow-2xs">
-                      Critic: {askResult.critic_status}
-                    </span>
-                  </div>
+            {/* Results Section: 1. Clear Answer -> 2. Citations -> 3. How TruthGuard Reached It */}
+            {askResult && !isAsking && (() => {
+              const rawAnswer = (askResult.final_answer || "").trim();
+              const noteSplitIdx = rawAnswer.search(
+                /\n\s*(?:Temporal(?:\s*&\s*Provenance)?\s*Note:|Provenance\s*Note:|Grounding\s*Note:|Note:\s*(?:The critic|One or more))/i
+              );
+              const directAnswer = noteSplitIdx >= 0 ? rawAnswer.slice(0, noteSplitIdx).trim() : rawAnswer;
+              const provenanceNotes = noteSplitIdx >= 0 ? rawAnswer.slice(noteSplitIdx).trim() : "";
 
-                  <p className="text-xs sm:text-sm text-slate-700 leading-relaxed font-normal">
-                    {askResult.explanation}
-                  </p>
+              const hasReasoningSection = Boolean(
+                (askResult.outcome === "RESOLVED" && askResult.explanation) ||
+                askResult.resolution_basis ||
+                provenanceNotes ||
+                (askResult.outcome === "ABSTAIN" && askResult.abstention_reason) ||
+                askResult.conflicting_evidence.length > 0
+              );
 
-                  {askResult.resolution_basis && (
-                    <p className="text-xs text-slate-500 italic border-t border-slate-200/60 pt-2">
-                      <span className="font-semibold not-italic text-slate-600">Resolution basis: </span>
-                      {askResult.resolution_basis}
-                    </p>
-                  )}
-                </div>
+              return (
+                <div className="space-y-4 pt-4 border-t border-slate-100">
+                  {/* 1. Answer First (clear verdict + inline citation chips + timing) */}
+                  <div
+                    className={`rounded-2xl border border-l-4 p-5 space-y-3 shadow-sm ${
+                      askResult.outcome === "RESOLVED"
+                        ? "bg-emerald-50/55 border-emerald-200 border-l-[#0d4a3e]"
+                        : askResult.outcome === "CONFLICT"
+                        ? "bg-amber-50/60 border-amber-200 border-l-amber-500"
+                        : "bg-slate-100/75 border-slate-300 border-l-slate-500"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2.5 flex-wrap">
+                        <OutcomeBadge outcome={askResult.outcome} />
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          Verified Answer
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {askLatencyMs !== null && (
+                          <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-white/90 border border-slate-200 text-slate-600 tabular-nums">
+                            {(askLatencyMs / 1000).toFixed(2)}s
+                          </span>
+                        )}
+                        <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-white/90 border border-slate-200 text-slate-700">
+                          Critic: {askResult.critic_status}
+                        </span>
+                      </div>
+                    </div>
 
-                {askResult.final_answer && (
-                  <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2">
-                    <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide">Synthesized Answer</h3>
-                    <div className="text-xs sm:text-sm text-slate-800 leading-relaxed whitespace-pre-wrap">
-                      {askResult.final_answer}
+                    <div className="text-[14px] sm:text-[15px] text-slate-900 leading-relaxed font-medium whitespace-pre-wrap">
+                      {renderInlineAnswer(directAnswer || askResult.explanation)}
                     </div>
                   </div>
-                )}
 
-                {askResult.outcome === "ABSTAIN" && askResult.abstention_reason && (
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs text-slate-600">
-                    <span className="font-bold text-slate-700">Abstention reason: </span>
-                    {askResult.abstention_reason}
-                  </div>
-                )}
+                  {/* 2. Citations */}
+                  {askResult.citations.length > 0 && (
+                    <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                          Grounded Citations ({askResult.citations.length})
+                        </h3>
+                      </div>
+                      <ol className="space-y-2.5 text-xs">
+                        {askResult.citations.map((c) => {
+                          const snip = c.quoted_snippet || "";
+                          const isLong = snip.length > 420;
+                          const isExpanded = Boolean(expandedCitations[c.citation_id]);
+                          const displaySnip = isLong && !isExpanded ? snip.slice(0, 420) + "…" : snip;
+                          return (
+                            <li
+                              key={c.citation_id}
+                              className="flex gap-3 items-start p-3 rounded-xl bg-slate-50/80 border border-slate-200/70"
+                            >
+                              <span className="w-5 h-5 rounded-full bg-[#0d4a3e] text-white text-[11px] font-bold flex items-center justify-center flex-shrink-0 mt-0.5">
+                                {c.citation_id}
+                              </span>
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <p className="font-bold text-slate-900">{c.document_title || c.filename}</p>
+                                  {c.document_identifier && (
+                                    <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
+                                      {c.document_identifier}
+                                    </span>
+                                  )}
+                                  {c.effective_or_issue_date && (
+                                    <span className="text-[11px] text-slate-400">
+                                      · {c.effective_or_issue_date}
+                                    </span>
+                                  )}
+                                </div>
+                                {snip && (
+                                  <div className="text-[11.5px] text-slate-700 italic border-l-2 border-emerald-400 pl-2.5 leading-relaxed">
+                                    &ldquo;{displaySnip}&rdquo;
+                                    {isLong && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setExpandedCitations((prev) => ({
+                                            ...prev,
+                                            [c.citation_id]: !isExpanded,
+                                          }))
+                                        }
+                                        className="ml-2 not-italic font-semibold text-[#0d4a3e] hover:underline"
+                                      >
+                                        {isExpanded ? "Show less" : "Show full clause"}
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    </div>
+                  )}
 
-                {askResult.citations.length > 0 && (
-                  <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
-                    <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
-                      Citations ({askResult.citations.length})
-                    </h3>
-                    <ol className="space-y-2 text-xs">
-                      {askResult.citations.map((c) => (
-                        <li key={c.citation_id} className="flex gap-2.5 items-start">
-                          <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold flex items-center justify-center flex-shrink-0 mt-0.5">
-                            {c.citation_id}
-                          </span>
-                          <div className="min-w-0">
-                            <p className="font-semibold text-slate-800 truncate">{c.document_title || c.filename}</p>
-                            {c.effective_or_issue_date && (
-                              <p className="text-[11px] text-slate-400">Date: {c.effective_or_issue_date}</p>
-                            )}
-                            {c.quoted_snippet && (
-                              <p className="text-[11px] text-slate-600 italic border-l-2 border-emerald-300 pl-2 mt-0.5">
-                                "{c.quoted_snippet.slice(0, 160)}…"
-                              </p>
-                            )}
-                          </div>
-                        </li>
-                      ))}
-                    </ol>
-                  </div>
-                )}
+                  {/* 3. How TruthGuard Verified & Resolved This */}
+                  {hasReasoningSection && (
+                    <div className="bg-slate-50/80 border border-slate-200/90 rounded-2xl p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                          Provenance &amp; Verification Trace
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => setShowProvenanceDetails((v) => !v)}
+                          className="text-[11px] font-semibold text-[#0d4a3e] hover:underline"
+                        >
+                          {showProvenanceDetails ? "Hide trace" : "View provenance trace"}
+                        </button>
+                      </div>
 
-                {askResult.conflicting_evidence.length > 0 && (
-                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-2">
-                    <h3 className="text-xs font-bold text-amber-900 uppercase tracking-wide">
-                      Conflicting Evidence ({askResult.conflicting_evidence.length})
-                    </h3>
-                    <ul className="space-y-2 text-xs text-amber-800">
-                      {askResult.conflicting_evidence.map((cf, i) => (
-                        <li key={i} className="space-y-0.5">
-                          <p className="font-semibold text-amber-900">• {cf.issue_type?.replace(/_/g, " ")}</p>
-                          <p className="text-amber-800">{cf.description}</p>
-                          {cf.evidence && <p className="italic text-amber-600">Evidence: {cf.evidence.slice(0, 140)}</p>}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            )}
+                      {askResult.outcome === "RESOLVED" && askResult.explanation && (
+                        <p className="text-xs text-slate-700 leading-relaxed">
+                          {askResult.explanation}
+                        </p>
+                      )}
+
+                      {askResult.outcome === "ABSTAIN" && askResult.abstention_reason && (
+                        <p className="text-xs text-slate-700 leading-relaxed">
+                          <span className="font-semibold text-slate-800">Abstention reason: </span>
+                          {askResult.abstention_reason}
+                        </p>
+                      )}
+
+                      {showProvenanceDetails && (
+                        <div className="space-y-2.5 pt-2 border-t border-slate-200/80">
+                          {askResult.resolution_basis && (
+                            <p className="text-xs text-slate-600 leading-relaxed">
+                              <span className="font-semibold text-slate-700">Resolution basis: </span>
+                              {formatReadableProvenance(askResult.resolution_basis)}
+                            </p>
+                          )}
+
+                          {provenanceNotes && (
+                            <div className="text-xs text-slate-600 leading-relaxed whitespace-pre-wrap bg-white/80 rounded-xl p-3 border border-slate-200/70">
+                              {formatReadableProvenance(provenanceNotes)}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {askResult.conflicting_evidence.length > 0 && (
+                        <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 space-y-2">
+                          <h4 className="text-[11px] font-bold text-amber-900 uppercase tracking-wide">
+                            Conflicting Evidence ({askResult.conflicting_evidence.length})
+                          </h4>
+                          <ul className="space-y-1.5 text-xs text-amber-800">
+                            {askResult.conflicting_evidence.map((cf, i) => (
+                              <li key={i} className="space-y-0.5">
+                                <p className="font-semibold text-amber-900">• {cf.issue_type?.replace(/_/g, " ")}</p>
+                                <p className="text-amber-800">{formatReadableProvenance(cf.description || "")}</p>
+                                {cf.evidence && (
+                                  <p className="italic text-amber-700/80">
+                                    Evidence: {formatReadableProvenance(cf.evidence).slice(0, 140)}
+                                  </p>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </div>
 
         {/* ── Provenance Graph Card ── */}
-        <section className="border border-slate-200 rounded-2xl p-5 bg-white space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-baseline gap-2">
+        <section className="border border-slate-200/90 rounded-2xl p-5 sm:p-6 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.03),0_8px_24px_-12px_rgba(13,74,62,0.08)] space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <span className="w-2 h-2 rounded-full bg-[#0d4a3e]" />
               <h2 className="text-sm font-bold text-slate-900">Provenance graph</h2>
-              <span className="text-xs text-slate-400 font-normal">
+              <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 tabular-nums">
                 {graphNodes.length} documents · {graphEdges.length} links
               </span>
             </div>
 
-            <button
-              onClick={handleRebuildAndRefreshGraph}
-              disabled={isRebuildingGraph || isLoadingDocs}
-              className="px-3.5 py-1 text-xs font-medium rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 shadow-2xs transition-colors disabled:opacity-50"
-            >
-              {isRebuildingGraph ? "Rebuilding…" : "Rebuild"}
-            </button>
+            <div className="flex items-center gap-2">
+              {graphNodes.length > 0 && graphEdges.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowConnectedOnly((v) => !v)}
+                  className={`px-3 py-1 text-xs font-medium rounded-lg border transition-colors ${
+                    showConnectedOnly
+                      ? "bg-emerald-50 border-emerald-200 text-[#0d4a3e]"
+                      : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  {showConnectedOnly ? "Linked nodes only" : "Showing all nodes"}
+                </button>
+              )}
+
+              <button
+                onClick={handleRebuildAndRefreshGraph}
+                disabled={isRebuildingGraph || isLoadingDocs}
+                className="px-3.5 py-1 text-xs font-semibold rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 shadow-sm transition-colors disabled:opacity-50"
+              >
+                {isRebuildingGraph ? "Rebuilding…" : "Rebuild"}
+              </button>
+            </div>
           </div>
 
           {/* Graph area */}
-          <div className="border border-slate-100 rounded-xl bg-slate-50/60 p-4 min-h-[320px] flex flex-col items-center justify-center relative overflow-hidden">
+          <div className="border border-slate-200/80 rounded-xl bg-slate-50/50 p-4 min-h-[320px] flex flex-col items-center justify-center relative overflow-hidden">
             {graphNodes.length === 0 ? (
               <div className="flex flex-col items-center justify-center text-center p-6 space-y-3">
                 {/* 3 nodes connection graphic matching image */}
@@ -1101,92 +1491,131 @@ export default function Home() {
                   </p>
                 </div>
               </div>
-            ) : (
-              <div className="w-full space-y-3">
-                {/* Graph filters */}
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide mr-1">
-                      Filter:
-                    </span>
-                    <button
-                      onClick={() => setGraphFilter("ALL")}
-                      className={`px-2.5 py-1 text-[11px] font-medium rounded-lg border transition-colors ${
-                        graphFilter === "ALL"
-                          ? "bg-slate-900 text-white border-slate-900"
-                          : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
-                      }`}
-                    >
-                      All ({graphEdges.length})
-                    </button>
-                    {(["SUPERSEDES", "AMENDS", "SAME_POLICY", "RELATED_TO"] as const).map((type) => {
-                      const cfg = RELATIONSHIP_CONFIG[type];
-                      const count = graphEdges.filter((e) => (e.relationship || e.type) === type).length;
-                      const isActive = graphFilter === type;
-                      return (
+            ) : (() => {
+              const filteredEdges = graphEdges.filter(
+                (e) => graphFilter === "ALL" || (e.relationship || e.type) === graphFilter
+              );
+              const connectedIds = new Set<string>();
+              filteredEdges.forEach((e) => {
+                connectedIds.add(e.source);
+                connectedIds.add(e.target);
+              });
+              const visibleNodes =
+                showConnectedOnly && connectedIds.size > 0
+                  ? graphNodes.filter((n) => connectedIds.has(n.id) || n.id === selectedGraphNodeId)
+                  : graphNodes;
+
+              return (
+                <div className="w-full space-y-3">
+                  {/* Graph filters & zoom controls */}
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide mr-1">
+                        Filter:
+                      </span>
+                      <button
+                        onClick={() => setGraphFilter("ALL")}
+                        className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg border transition-colors ${
+                          graphFilter === "ALL"
+                            ? "bg-[#0d4a3e] text-white border-[#0d4a3e]"
+                            : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                        }`}
+                      >
+                        All ({graphEdges.length})
+                      </button>
+                      {(["SUPERSEDES", "AMENDS", "SAME_POLICY", "RELATED_TO"] as const).map((type) => {
+                        const cfg = RELATIONSHIP_CONFIG[type];
+                        const count = graphEdges.filter((e) => (e.relationship || e.type) === type).length;
+                        const isActive = graphFilter === type;
+                        return (
+                          <button
+                            key={type}
+                            onClick={() => setGraphFilter(type)}
+                            className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg border flex items-center gap-1.5 transition-colors ${
+                              isActive
+                                ? `${cfg.badgeBg} ${cfg.badgeText} ${cfg.border} ring-1 ring-offset-1`
+                                : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                            }`}
+                          >
+                            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: cfg.color }} />
+                            {type} ({count})
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white overflow-hidden shadow-sm">
                         <button
-                          key={type}
-                          onClick={() => setGraphFilter(type)}
-                          className={`px-2 py-1 text-[11px] font-medium rounded-lg border flex items-center gap-1.5 transition-colors ${
-                            isActive
-                              ? `${cfg.badgeBg} ${cfg.badgeText} ${cfg.border} ring-1 ring-offset-1`
-                              : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
-                          }`}
+                          type="button"
+                          onClick={() => setGraphZoom((z) => Math.max(0.7, Number((z - 0.15).toFixed(2))))}
+                          className="px-2 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-50"
+                          title="Zoom out"
                         >
-                          <span className="w-2 h-2 rounded-full" style={{ backgroundColor: cfg.color }} />
-                          {type} ({count})
+                          −
                         </button>
-                      );
-                    })}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setGraphZoom(1);
+                            setNodePositions(computeGraphLayout(graphNodes, graphEdges));
+                          }}
+                          className="px-2 py-1 text-[10px] font-semibold text-slate-600 border-x border-slate-200 hover:bg-slate-50 tabular-nums"
+                          title="Reset zoom & layout"
+                        >
+                          {Math.round(graphZoom * 100)}%
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setGraphZoom((z) => Math.min(1.6, Number((z + 0.15).toFixed(2))))}
+                          className="px-2 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-50"
+                          title="Zoom in"
+                        >
+                          +
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-slate-400 hidden md:block ml-1">
+                        Drag nodes · Click to inspect
+                      </p>
+                    </div>
                   </div>
 
-                  <p className="text-[11px] text-slate-400 hidden sm:block">
-                    Drag nodes to reposition · Click to inspect
-                  </p>
-                </div>
+                  {/* SVG Visualizer */}
+                  <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm relative">
+                    <svg
+                      ref={svgRef}
+                      viewBox={`${(860 - 860 / graphZoom) / 2} ${(480 - 480 / graphZoom) / 2} ${860 / graphZoom} ${480 / graphZoom}`}
+                      className="w-full h-[420px] cursor-grab active:cursor-grabbing select-none"
+                      onMouseMove={handleSvgMouseMove}
+                      onMouseUp={handleSvgMouseUp}
+                      onMouseLeave={handleSvgMouseUp}
+                    >
+                      <defs>
+                        <pattern id="dot-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+                          <circle cx="2" cy="2" r="1" fill="#cbd5e1" opacity="0.55" />
+                        </pattern>
+                        <marker id="marker-SUPERSEDES" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                          <path d="M 0 1 L 10 5 L 0 9 z" fill="#ef4444" />
+                        </marker>
+                        <marker id="marker-AMENDS" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                          <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b" />
+                        </marker>
+                        <marker id="marker-SAME_POLICY" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                          <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981" />
+                        </marker>
+                        <marker id="marker-RELATED_TO" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                          <path d="M 0 1 L 10 5 L 0 9 z" fill="#6366f1" />
+                        </marker>
+                        <marker id="marker-default" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                          <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8" />
+                        </marker>
+                      </defs>
 
-                {/* SVG Visualizer */}
-                <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-2xs relative">
-                  <svg
-                    ref={svgRef}
-                    viewBox="0 0 860 480"
-                    className="w-full h-[400px] cursor-grab active:cursor-grabbing select-none"
-                    onMouseMove={handleSvgMouseMove}
-                    onMouseUp={handleSvgMouseUp}
-                    onMouseLeave={handleSvgMouseUp}
-                  >
-                    <defs>
-                      <marker id="marker-SUPERSEDES" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                        <path d="M 0 1 L 10 5 L 0 9 z" fill="#ef4444" />
-                      </marker>
-                      <marker id="marker-AMENDS" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                        <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b" />
-                      </marker>
-                      <marker id="marker-SAME_POLICY" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                        <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981" />
-                      </marker>
-                      <marker id="marker-RELATED_TO" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                        <path d="M 0 1 L 10 5 L 0 9 z" fill="#6366f1" />
-                      </marker>
-                      <marker id="marker-default" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                        <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8" />
-                      </marker>
-                    </defs>
+                      {/* Clean subtle dot matrix background */}
+                      <rect x="-400" y="-400" width="1660" height="1280" fill="url(#dot-grid)" />
 
-                    {/* Background subtle grid */}
-                    <g opacity="0.25">
-                      {Array.from({ length: 18 }).map((_, i) => (
-                        <line key={`v-${i}`} x1={i * 50} y1="0" x2={i * 50} y2="480" stroke="#cbd5e1" strokeWidth="0.5" strokeDasharray="2 4" />
-                      ))}
-                      {Array.from({ length: 10 }).map((_, i) => (
-                        <line key={`h-${i}`} x1="0" y1={i * 50} x2="860" y2={i * 50} stroke="#cbd5e1" strokeWidth="0.5" strokeDasharray="2 4" />
-                      ))}
-                    </g>
-
-                    {/* Edges */}
-                    {graphEdges
-                      .filter((e) => graphFilter === "ALL" || (e.relationship || e.type) === graphFilter)
-                      .map((e, i) => {
+                      {/* Edges */}
+                      {filteredEdges.map((e, i) => {
                         const p1 = nodePositions[e.source];
                         const p2 = nodePositions[e.target];
                         if (!p1 || !p2) return null;
@@ -1205,7 +1634,7 @@ export default function Home() {
                         const isConnected = selectedGraphNodeId
                           ? e.source === selectedGraphNodeId || e.target === selectedGraphNodeId
                           : false;
-                        const opacity = selectedGraphNodeId ? (isConnected ? 1 : 0.2) : 0.85;
+                        const opacity = selectedGraphNodeId ? (isConnected ? 1 : 0.16) : 0.85;
                         const mx = (sx + tx) / 2;
                         const my = (sy + ty) / 2;
 
@@ -1222,7 +1651,7 @@ export default function Home() {
                               markerEnd={`url(#marker-${rel})`}
                             />
                             <g transform={`translate(${mx}, ${my})`}>
-                              <rect x="-30" y="-7" width="60" height="14" rx="7" fill="#ffffff" stroke={cfg.color} strokeWidth="1" />
+                              <rect x="-32" y="-7.5" width="64" height="15" rx="7.5" fill="#ffffff" stroke={cfg.color} strokeWidth="1" />
                               <text textAnchor="middle" y="3" fontSize="7" fontWeight="bold" fill={cfg.color}>
                                 {rel}
                               </text>
@@ -1231,127 +1660,131 @@ export default function Home() {
                         );
                       })}
 
-                    {/* Nodes */}
-                    {graphNodes.map((n) => {
-                      const p = nodePositions[n.id];
-                      if (!p) return null;
-                      const isSelected = selectedGraphNodeId === n.id;
-                      const isConnected = selectedGraphNodeId
-                        ? graphEdges.some(
-                            (e) =>
-                              (e.source === selectedGraphNodeId && e.target === n.id) ||
-                              (e.target === selectedGraphNodeId && e.source === n.id)
-                          )
-                        : false;
-                      const isDimmed = selectedGraphNodeId ? !isSelected && !isConnected : false;
-                      const hasEdges = graphEdges.some((e) => e.source === n.id || e.target === n.id);
-                      const ext = (n.filename || n.id).split(".").pop()?.toUpperCase()?.slice(0, 3) || "DOC";
-                      const rawName = n.original_filename || n.filename || n.id;
-                      const truncatedName = rawName.length > 18 ? rawName.slice(0, 16) + "…" : rawName;
+                      {/* Nodes */}
+                      {visibleNodes.map((n) => {
+                        const p = nodePositions[n.id];
+                        if (!p) return null;
+                        const isSelected = selectedGraphNodeId === n.id;
+                        const isConnected = selectedGraphNodeId
+                          ? graphEdges.some(
+                              (e) =>
+                                (e.source === selectedGraphNodeId && e.target === n.id) ||
+                                (e.target === selectedGraphNodeId && e.source === n.id)
+                            )
+                          : false;
+                        const isDimmed = selectedGraphNodeId ? !isSelected && !isConnected : false;
+                        const hasEdges = graphEdges.some((e) => e.source === n.id || e.target === n.id);
+                        const ext = (n.filename || n.id).split(".").pop()?.toUpperCase()?.slice(0, 3) || "DOC";
+                        const rawName = n.original_filename || n.filename || n.id;
+                        const truncatedName = rawName.length > 20 ? rawName.slice(0, 18) + "…" : rawName;
 
-                      return (
-                        <g
-                          key={n.id}
-                          className="cursor-pointer"
-                          onMouseDown={(e) => handleNodeMouseDown(n.id, e)}
-                          onClick={() => setSelectedGraphNodeId(n.id)}
-                          opacity={isDimmed ? 0.35 : 1}
-                        >
-                          <title>{`${rawName}\nID: ${n.document_identifier || "None"}\nDate: ${n.effective_date || "Unknown"}`}</title>
-                          {isSelected && (
-                            <circle cx={p.x} cy={p.y} r={28} fill="none" stroke="#059669" strokeWidth={2} strokeDasharray="3 2" />
-                          )}
-                          <circle
-                            cx={p.x}
-                            cy={p.y}
-                            r={20}
-                            fill={isSelected ? "#0d4a3e" : isConnected ? "#ecfdf5" : "#ffffff"}
-                            stroke={isSelected ? "#0d4a3e" : hasEdges ? "#059669" : "#cbd5e1"}
-                            strokeWidth={hasEdges ? 2 : 1.5}
-                          />
-                          <text
-                            x={p.x}
-                            y={p.y + 4}
-                            textAnchor="middle"
-                            fontSize="8.5"
-                            fontWeight="800"
-                            fill={isSelected ? "#ffffff" : isConnected ? "#065f46" : "#475569"}
+                        return (
+                          <g
+                            key={n.id}
+                            className="cursor-pointer"
+                            onMouseDown={(e) => handleNodeMouseDown(n.id, e)}
+                            onClick={() => setSelectedGraphNodeId(n.id)}
+                            opacity={isDimmed ? 0.3 : 1}
                           >
-                            {ext}
-                          </text>
-                          <text
-                            x={p.x}
-                            y={p.y + 32}
-                            textAnchor="middle"
-                            fontSize="9.5"
-                            fontWeight={isSelected ? "700" : "600"}
-                            fill={isSelected ? "#047857" : "#1e293b"}
+                            <title>{`${rawName}\nID: ${n.document_identifier || "None"}\nDate: ${n.effective_date || "Unknown"}`}</title>
+                            {isSelected && (
+                              <circle cx={p.x} cy={p.y} r={27} fill="#0d4a3e" fillOpacity="0.08" stroke="#0d4a3e" strokeWidth={1.75} strokeDasharray="3 2" />
+                            )}
+                            <circle
+                              cx={p.x}
+                              cy={p.y}
+                              r={20}
+                              fill={isSelected ? "#0d4a3e" : isConnected ? "#ecfdf5" : "#ffffff"}
+                              stroke={isSelected ? "#0d4a3e" : hasEdges ? "#059669" : "#cbd5e1"}
+                              strokeWidth={hasEdges ? 2 : 1.5}
+                            />
+                            <text
+                              x={p.x}
+                              y={p.y + 3.5}
+                              textAnchor="middle"
+                              fontSize="8.5"
+                              fontWeight="800"
+                              fill={isSelected ? "#ffffff" : isConnected ? "#065f46" : "#475569"}
+                            >
+                              {ext}
+                            </text>
+                            <text
+                              x={p.x}
+                              y={p.y + 32}
+                              textAnchor="middle"
+                              fontSize="9"
+                              fontWeight={isSelected ? "700" : "600"}
+                              fill={isSelected ? "#0d4a3e" : "#1e293b"}
+                            >
+                              {truncatedName}
+                            </text>
+                          </g>
+                        );
+                      })}
+                    </svg>
+                  </div>
+
+                  {/* Selected Node Details Box */}
+                  {(() => {
+                    const selectedNode = graphNodes.find((n) => n.id === selectedGraphNodeId);
+                    if (!selectedNode) return null;
+                    const outgoing = graphEdges.filter((e) => e.source === selectedNode.id);
+                    const incoming = graphEdges.filter((e) => e.target === selectedNode.id);
+                    const name = selectedNode.original_filename || selectedNode.filename || selectedNode.id;
+
+                    return (
+                      <div className="p-4 bg-white border border-slate-200 rounded-xl shadow-sm space-y-3 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="w-2 h-2 rounded-full bg-[#0d4a3e] flex-shrink-0" />
+                            <span className="font-bold text-slate-900 text-sm truncate">{name}</span>
+                          </div>
+                          <button
+                            onClick={() => setSelectedGraphNodeId(null)}
+                            className="text-slate-400 hover:text-slate-600 px-1"
                           >
-                            {truncatedName}
-                          </text>
-                        </g>
-                      );
-                    })}
-                  </svg>
-                </div>
-
-                {/* Selected Node Details Box */}
-                {(() => {
-                  const selectedNode = graphNodes.find((n) => n.id === selectedGraphNodeId);
-                  if (!selectedNode) return null;
-                  const outgoing = graphEdges.filter((e) => e.source === selectedNode.id);
-                  const incoming = graphEdges.filter((e) => e.target === selectedNode.id);
-                  const name = selectedNode.original_filename || selectedNode.filename || selectedNode.id;
-
-                  return (
-                    <div className="p-4 bg-white border border-slate-200 rounded-xl space-y-2 text-xs">
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-slate-900 text-sm">{name}</span>
-                        <button
-                          onClick={() => setSelectedGraphNodeId(null)}
-                          className="text-slate-400 hover:text-slate-600"
-                        >
-                          ✕
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-slate-600 pt-1">
-                        <div><span className="text-slate-400">ID:</span> {selectedNode.document_identifier || "—"}</div>
-                        <div><span className="text-slate-400">Version:</span> {selectedNode.version || "—"}</div>
-                        <div><span className="text-slate-400">Date:</span> {selectedNode.effective_date || selectedNode.issue_date || "—"}</div>
-                        <div><span className="text-slate-400">Scope:</span> {selectedNode.scope || "—"}</div>
-                      </div>
-                      {(outgoing.length > 0 || incoming.length > 0) && (
-                        <div className="pt-2 border-t border-slate-100 space-y-1">
-                          <p className="text-[10px] font-bold text-slate-400 uppercase">Provenance Edges</p>
-                          {outgoing.map((e, idx) => (
-                            <p key={`o-${idx}`} className="text-[11px] text-slate-700">
-                              • <strong className="text-rose-600">{e.relationship}</strong> → {e.target}
-                            </p>
-                          ))}
-                          {incoming.map((e, idx) => (
-                            <p key={`i-${idx}`} className="text-[11px] text-slate-700">
-                              • {e.source} → <strong className="text-amber-600">{e.relationship}</strong> → THIS
-                            </p>
-                          ))}
+                            ✕
+                          </button>
                         </div>
-                      )}
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] bg-slate-50/80 p-3 rounded-lg border border-slate-100 text-slate-600">
+                          <div><span className="text-slate-400 block text-[10px] uppercase font-semibold">ID</span> <span className="font-semibold text-slate-800">{selectedNode.document_identifier || "—"}</span></div>
+                          <div><span className="text-slate-400 block text-[10px] uppercase font-semibold">Version</span> <span className="font-semibold text-slate-800">{selectedNode.version || "—"}</span></div>
+                          <div><span className="text-slate-400 block text-[10px] uppercase font-semibold">Date</span> <span className="font-semibold text-slate-800">{selectedNode.effective_date || selectedNode.issue_date || "—"}</span></div>
+                          <div><span className="text-slate-400 block text-[10px] uppercase font-semibold">Scope</span> <span className="font-semibold text-slate-800">{selectedNode.scope || "—"}</span></div>
+                        </div>
+                        {(outgoing.length > 0 || incoming.length > 0) && (
+                          <div className="pt-2 border-t border-slate-100 space-y-1">
+                            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Provenance Edges</p>
+                            {outgoing.map((e, idx) => (
+                              <p key={`o-${idx}`} className="text-[11px] text-slate-700">
+                                • <strong className="text-rose-600">{e.relationship}</strong> → {formatReadableProvenance(e.target)}
+                              </p>
+                            ))}
+                            {incoming.map((e, idx) => (
+                              <p key={`i-${idx}`} className="text-[11px] text-slate-700">
+                                • {formatReadableProvenance(e.source)} → <strong className="text-amber-600">{e.relationship}</strong> → THIS
+                              </p>
+                            ))}
+                          </div>
+                        )}
 
-                      <div className="pt-2 border-t border-slate-100 flex items-center justify-end">
-                        <button
-                          onClick={() => {
-                            setCompareDocA(selectedNode.saved_filename || selectedNode.id);
-                            setActiveTab("compare");
-                          }}
-                          className="px-3 py-1 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-lg text-xs font-semibold hover:bg-emerald-100 flex items-center gap-1.5 transition-colors shadow-2xs"
-                        >
-                          <span>⇄</span> Compare in Two Documents Tab
-                        </button>
+                        <div className="pt-2 border-t border-slate-100 flex items-center justify-end">
+                          <button
+                            onClick={() => {
+                              setCompareDocA(selectedNode.saved_filename || selectedNode.id);
+                              setActiveTab("compare");
+                            }}
+                            className="px-3.5 py-1.5 bg-emerald-50 text-[#0d4a3e] border border-emerald-200 rounded-lg text-xs font-semibold hover:bg-emerald-100 flex items-center gap-1.5 transition-colors shadow-sm"
+                          >
+                            <span>⇄</span> Compare in Two Documents Tab
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })()}
-              </div>
-            )}
+                    );
+                  })()}
+                </div>
+              );
+            })()}
           </div>
         </section>
         </div>
@@ -1362,7 +1795,7 @@ export default function Home() {
           <div className="space-y-6">
             
             {/* Document Selection & Control Card */}
-            <div className="border border-slate-200 rounded-2xl p-6 bg-white space-y-5">
+            <div className="border border-slate-200/90 rounded-2xl p-6 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.03),0_8px_24px_-12px_rgba(13,74,62,0.08)] space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-4">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">Compare Two Documents</h2>

@@ -1,14 +1,15 @@
 import shutil
 import uuid
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, List
-import pymupdf as fitz
 from fastapi import FastAPI, UploadFile, File, HTTPException, Query, Body
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from app.ingestion.metadata_extractor import extract_document_metadata, DocumentMetadata
+from app.ingestion.pdf_extractor import extract_pdf_text
 from app.graph.tpcg import TemporalProvenanceConflictGraph
 from app.graph.conflict_detector import ConflictDetector
 from app.graph.comparator import compare_two_documents, CompareRequest
@@ -17,11 +18,19 @@ from app.agents.synthesizer import SynthesizerAgent
 from app.agents.critic_agent import CriticAgent
 from app.agents.arbitration_agent import ArbitrationAgent
 from app.agents.orchestrator import OrchestratorWorkflow
+from app.storage.factory import StorageBundle, build_storage_bundle
+from app.storage.interfaces import AuditRecord
 
 app = FastAPI(title="TruthGuard-Chronos API")
 
-# Initialize in-memory Temporal-Provenance Conflict Graph (TPCG)
+# Initialize in-memory Temporal-Provenance Conflict Graph (TPCG) and storage layer
 tpcg_graph = TemporalProvenanceConflictGraph()
+storage_bundle: StorageBundle = build_storage_bundle()
+_last_snapshot_info = {
+    "snapshot_id": None,
+    "updated_at": None,
+    "source": None,
+}
 
 # Configure CORS to allow local Next.js frontend on port 3000, 3001, or any local port
 app.add_middleware(
@@ -141,28 +150,17 @@ def get_original_filename(saved_filename: str) -> str:
 
 def extract_text_from_pdf(file_path: Path) -> str:
     """
-    Extracts text from a PDF file using PyMuPDF (fitz).
+    Extracts text from a PDF file using PyMuPDF (fitz) with pypdf fallback.
     """
     try:
-        doc = fitz.open(file_path)
+        return extract_pdf_text(file_path)
     except Exception as e:
-        if file_path.stat().st_size == 0:
+        if file_path.exists() and file_path.stat().st_size == 0:
             return ""
         raise HTTPException(
             status_code=400,
             detail=f"Unable to parse PDF document: {str(e)}",
         )
-
-    try:
-        if len(doc) == 0:
-            return ""
-
-        extracted_pages = []
-        for page in doc:
-            extracted_pages.append(page.get_text())
-        return "".join(extracted_pages)
-    finally:
-        doc.close()
 
 
 def extract_text_from_txt(file_path: Path) -> str:
@@ -217,9 +215,176 @@ def read_root():
     return {"message": "TruthGuard-Chronos API is running"}
 
 
+def _get_storage_status() -> dict:
+    """Return read-only runtime telemetry about active storage adapters and latest snapshot."""
+    backend_name = getattr(storage_bundle, "backend_name", "local")
+    doc_store = storage_bundle.documents
+    snap_store = storage_bundle.graph_snapshots
+    audit_store = storage_bundle.metadata_audit
+
+    if backend_name == "aws":
+        targets = {
+            "bucket": getattr(doc_store, "bucket_name", None),
+            "metadata_table": getattr(audit_store, "metadata_table_name", None),
+            "audit_table": getattr(audit_store, "audit_table_name", None),
+            "snapshot_target": getattr(snap_store, "table_name", None)
+            or getattr(snap_store, "snapshot_prefix", None),
+        }
+    else:
+        base_dir = getattr(doc_store, "base_dir", None)
+        db_path = getattr(audit_store, "db_path", None)
+        targets = {
+            "store_dir": Path(str(base_dir)).name if base_dir is not None else "local_store",
+            "sqlite_db": Path(str(db_path)).name if db_path is not None else "truthguard.db",
+        }
+
+    snapshots: List[str] = []
+    try:
+        snapshots = snap_store.list_snapshots()
+    except Exception:
+        snapshots = []
+
+    snap_id = _last_snapshot_info.get("snapshot_id")
+    snap_at = _last_snapshot_info.get("updated_at")
+    snap_source = _last_snapshot_info.get("source")
+
+    if (not snap_id or not snap_at) and snapshots:
+        try:
+            latest_data = snap_store.load_snapshot("latest")
+            if isinstance(latest_data, dict):
+                snap_id = snap_id or latest_data.get("snapshot_id")
+                snap_at = snap_at or latest_data.get("saved_at")
+                snap_source = snap_source or "restored"
+        except Exception:
+            pass
+        if not snap_id:
+            named = [s for s in snapshots if s != "latest"]
+            snap_id = named[-1] if named else snapshots[-1]
+
+    return {
+        "backend": backend_name,
+        "adapters": {
+            "DocumentStore": type(doc_store).__name__,
+            "GraphSnapshotStore": type(snap_store).__name__,
+            "MetadataAuditStore": type(audit_store).__name__,
+        },
+        "targets": targets,
+        "last_snapshot_id": snap_id,
+        "last_snapshot_at": snap_at,
+        "snapshot_source": snap_source,
+        "snapshots_count": len(snapshots),
+    }
+
+
 @app.get("/health")
 def health_check():
-    return {"status": "healthy"}
+    return {
+        "status": "healthy",
+        "storage": _get_storage_status(),
+    }
+
+
+def _resolve_storage_fields(
+    saved_filename: str,
+    original_filename: str,
+    metadata: Optional[DocumentMetadata],
+) -> dict:
+    """Resolve storage fields with graceful fallbacks for unseen uploads missing headers."""
+    meta_dict = metadata.model_dump() if metadata is not None else {}
+    fallback_stem = Path(original_filename or saved_filename).stem or saved_filename
+
+    doc_id = (meta_dict.get("policy_or_document_identifier") or "").strip() or fallback_stem
+    version = (meta_dict.get("version_number") or "").strip() or "1.0"
+    effective_date = (
+        meta_dict.get("effective_date")
+        or meta_dict.get("publication_or_issue_date")
+        or ""
+    ).strip()
+    scope = (meta_dict.get("geographic_or_organizational_scope") or "").strip() or "GLOBAL"
+
+    return {
+        "doc_id": doc_id,
+        "version": version,
+        "effective_date": effective_date,
+        "scope": scope,
+        "extra_metadata": {
+            "saved_filename": saved_filename,
+            "original_filename": original_filename,
+            "document_title": meta_dict.get("document_title"),
+            "publication_or_issue_date": meta_dict.get("publication_or_issue_date"),
+            "appears_amendment_or_replacement": bool(
+                meta_dict.get("appears_amendment_or_replacement", False)
+            ),
+            "referenced_parent_or_previous_policy_identifier": meta_dict.get(
+                "referenced_parent_or_previous_policy_identifier"
+            ),
+        },
+    }
+
+
+def _sync_graph_to_storage(
+    graph: TemporalProvenanceConflictGraph,
+    bundle: StorageBundle,
+    upload_dir: Path,
+    snapshot_id: Optional[str] = None,
+) -> str:
+    """Persist TPCG snapshot and sync SUPERSEDED/ACTIVE lifecycle states non-destructively."""
+    node_states = []
+    for node_id in list(graph.graph.nodes):
+        lineage = graph.get_multihop_lineage(node_id)
+        lifecycle_state = "SUPERSEDED" if lineage.get("is_superseded") else "ACTIVE"
+        node_states.append((0 if lifecycle_state == "SUPERSEDED" else 1, node_id, lifecycle_state))
+
+    for _, node_id, lifecycle_state in sorted(node_states, key=lambda item: item[0]):
+        node = graph.get_node(node_id) or {}
+        saved_name = node.get("saved_filename") or node_id
+        orig_name = node.get("original_filename") or node.get("filename") or get_original_filename(saved_name)
+        doc_id = (
+            (node.get("document_identifier") or node.get("policy_or_document_identifier") or "").strip()
+            or Path(orig_name).stem
+            or saved_name
+        )
+        version = (node.get("version") or node.get("version_number") or "").strip() or "1.0"
+        effective_date = (
+            node.get("effective_date")
+            or node.get("issue_date")
+            or node.get("publication_or_issue_date")
+            or ""
+        ).strip()
+        scope = (
+            node.get("scope") or node.get("geographic_or_organizational_scope") or ""
+        ).strip() or "GLOBAL"
+
+        updated_doc = bundle.documents.set_lifecycle_state(
+            doc_id=doc_id,
+            lifecycle_state=lifecycle_state,
+            version=version,
+        )
+        if updated_doc is None:
+            file_path = upload_dir / saved_name
+            raw_bytes = file_path.read_bytes() if file_path.exists() and file_path.is_file() else b""
+            updated_doc = bundle.documents.save_document(
+                doc_id=doc_id,
+                filename=orig_name,
+                content=raw_bytes,
+                version=version,
+                effective_date=effective_date,
+                scope=scope,
+                lifecycle_state=lifecycle_state,
+                extra_metadata={
+                    "saved_filename": saved_name,
+                    "original_filename": orig_name,
+                    "document_title": node.get("title") or node.get("document_title"),
+                },
+            )
+        bundle.metadata_audit.upsert_policy_metadata(updated_doc)
+
+    target_snap_id = snapshot_id or f"snap_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    saved_uri = graph.persist_snapshot(bundle.graph_snapshots, snapshot_id=target_snap_id)
+    _last_snapshot_info["snapshot_id"] = target_snap_id
+    _last_snapshot_info["updated_at"] = datetime.now(timezone.utc).isoformat()
+    _last_snapshot_info["source"] = "persisted"
+    return saved_uri
 
 
 @app.post("/upload")
@@ -250,11 +415,42 @@ def upload_file(file: UploadFile = File(...)):
         with open(saved_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
 
-        # Ingest uploaded file into in-memory TPCG graph
+        # Ingest uploaded file into storage bundle and in-memory TPCG graph
         try:
+            raw_bytes = saved_path.read_bytes()
             content_result = get_extracted_content_for_file(saved_filename, UPLOAD_DIR)
             extracted_text = content_result.get("extracted_text", "")
             metadata = extract_document_metadata(extracted_text, file.filename)
+            fields = _resolve_storage_fields(saved_filename, file.filename, metadata)
+
+            stored_doc = storage_bundle.documents.save_document(
+                doc_id=fields["doc_id"],
+                filename=file.filename,
+                content=raw_bytes,
+                version=fields["version"],
+                effective_date=fields["effective_date"],
+                scope=fields["scope"],
+                lifecycle_state="ACTIVE",
+                extra_metadata=fields["extra_metadata"],
+            )
+            storage_bundle.metadata_audit.upsert_policy_metadata(stored_doc)
+            storage_bundle.metadata_audit.append_audit_record(
+                AuditRecord(
+                    audit_id="",
+                    event_type="INGESTION",
+                    verdict=None,
+                    doc_ids=[stored_doc.doc_id],
+                    query_text="",
+                    payload={
+                        "saved_filename": saved_filename,
+                        "original_filename": file.filename,
+                        "version": stored_doc.version,
+                        "scope": stored_doc.scope,
+                        "uri": stored_doc.uri,
+                    },
+                )
+            )
+
             tpcg_graph.add_document_node(
                 saved_filename=saved_filename,
                 original_filename=file.filename,
@@ -262,6 +458,7 @@ def upload_file(file: UploadFile = File(...)):
                 raw_text=extracted_text,
             )
             tpcg_graph.infer_relationships()
+            _sync_graph_to_storage(tpcg_graph, storage_bundle, UPLOAD_DIR)
         except Exception:
             pass
 
@@ -424,10 +621,20 @@ class GraphRebuildRequest(BaseModel):
 
 @app.on_event("startup")
 def startup_populate_graph():
-    """Initializes in-memory TPCG graph from existing uploads on application startup."""
+    """Restores latest persisted TPCG snapshot on startup, falling back to directory build."""
     try:
+        latest_data = storage_bundle.graph_snapshots.load_snapshot(snapshot_id="latest")
+        if isinstance(latest_data, dict):
+            restored = TemporalProvenanceConflictGraph.from_snapshot_dict(latest_data)
+            if restored.node_count > 0:
+                tpcg_graph._graph = restored.graph
+                _last_snapshot_info["snapshot_id"] = latest_data.get("snapshot_id") or "latest"
+                _last_snapshot_info["updated_at"] = latest_data.get("saved_at")
+                _last_snapshot_info["source"] = "restored"
+                return
         if any(UPLOAD_DIR.glob("*.*")):
             tpcg_graph.build_from_directory(UPLOAD_DIR)
+            _sync_graph_to_storage(tpcg_graph, storage_bundle, UPLOAD_DIR)
     except Exception:
         pass
 
@@ -436,10 +643,11 @@ def startup_populate_graph():
 def rebuild_graph(payload: Optional[GraphRebuildRequest] = Body(default=None)):
     """
     Rebuilds the Temporal-Provenance Conflict Graph (TPCG) in memory using
-    the uploaded documents and their extracted metadata.
+    the uploaded documents and their extracted metadata, then persists snapshot.
     """
     try:
         graph_data = tpcg_graph.build_from_directory(UPLOAD_DIR)
+        _sync_graph_to_storage(tpcg_graph, storage_bundle, UPLOAD_DIR)
         return {
             "status": "success",
             "message": "Graph rebuilt successfully using uploaded documents and extracted metadata.",
@@ -686,7 +894,11 @@ def arbitrate_answer(payload: ArbitrateRequest = Body(...)):
     if tpcg_graph.node_count == 0 and any(UPLOAD_DIR.glob("*.*")):
         tpcg_graph.build_from_directory(UPLOAD_DIR)
 
-    agent = ArbitrationAgent(tpcg=tpcg_graph, upload_dir=UPLOAD_DIR)
+    agent = ArbitrationAgent(
+        tpcg=tpcg_graph,
+        upload_dir=UPLOAD_DIR,
+        metadata_audit=storage_bundle.metadata_audit,
+    )
     result = agent.run(
         question=payload.question,
         top_k=payload.top_k or 5,
@@ -730,7 +942,11 @@ def ask_question_endpoint(payload: AskRequest = Body(...)):
     if tpcg_graph.node_count == 0 and any(UPLOAD_DIR.glob("*.*")):
         tpcg_graph.build_from_directory(UPLOAD_DIR)
 
-    workflow = OrchestratorWorkflow(tpcg=tpcg_graph, upload_dir=UPLOAD_DIR)
+    workflow = OrchestratorWorkflow(
+        tpcg=tpcg_graph,
+        upload_dir=UPLOAD_DIR,
+        metadata_audit=storage_bundle.metadata_audit,
+    )
     result = workflow.run(
         question=payload.question,
         top_k=payload.top_k or 5,

@@ -1,0 +1,5 @@
+Remote Work Guidelines
+Policy ID: GL-HR-005
+Parent Policy: POL-SEC-2022-001
+Scope: HR
+Guidelines adhering to corporate security.

@@ -15,9 +15,11 @@ from langgraph.graph import StateGraph, START, END
 try:
     from app.agents.arbitration_agent import ArbitrationAgent
     from app.graph.tpcg import TemporalProvenanceConflictGraph
+    from app.storage.interfaces import MetadataAuditStore
 except ImportError:
     from arbitration_agent import ArbitrationAgent
     from tpcg import TemporalProvenanceConflictGraph
+    from app.storage.interfaces import MetadataAuditStore
 
 
 class OrchestratorState(TypedDict, total=False):
@@ -48,6 +50,7 @@ class OrchestratorWorkflow:
         self,
         tpcg: Optional[TemporalProvenanceConflictGraph] = None,
         upload_dir: Optional[Path] = None,
+        metadata_audit: Optional[MetadataAuditStore] = None,
     ):
         self.upload_dir = upload_dir or (Path(__file__).resolve().parent.parent.parent / "uploads")
         if tpcg is None:
@@ -55,7 +58,11 @@ class OrchestratorWorkflow:
             self.tpcg.build_from_directory(self.upload_dir)
         else:
             self.tpcg = tpcg
-        self.arbitration_agent = ArbitrationAgent(tpcg=self.tpcg, upload_dir=self.upload_dir)
+        self.arbitration_agent = ArbitrationAgent(
+            tpcg=self.tpcg,
+            upload_dir=self.upload_dir,
+            metadata_audit=metadata_audit,
+        )
         self.workflow = self._build_workflow()
         self.app = self.workflow.compile()
 

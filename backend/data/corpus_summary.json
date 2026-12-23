@@ -1,0 +1,942 @@
+{
+  "domain": "Enterprise Information Security, Access Control & Remote/Cloud Compliance Policies",
+  "directories": {
+    "synthetic_corpus": "data\\synthetic_corpus",
+    "original_corpus": "data\\original_corpus",
+    "demo_pack": "data\\demo_pack"
+  },
+  "total_pdfs": 60,
+  "tier_counts": {
+    "long_master": 10,
+    "medium": 29,
+    "short_addendum": 16,
+    "edge_noise": 5
+  },
+  "demo_pack_count": 12,
+  "demo_pack_files": [
+    "POL-ISP-2026-01_Enterprise_Information_Security_Policy.pdf",
+    "POL-IAM-2026-01_Identity_and_Access_Management_Standard.pdf",
+    "POL-VPN-V1-2024_Remote_VPN_Standard_v1.pdf",
+    "POL-VPN-V2-2025_Remote_VPN_Standard_v2.pdf",
+    "POL-VPN-V3-2026_Remote_VPN_Standard_v3.pdf",
+    "POL-RET-OPS-2025_Telemetry_Minimization_Policy.pdf",
+    "POL-RET-LEG-2025_Statutory_Log_Preservation_Policy.pdf",
+    "ADD-TPRM-2026-01_Contractor_Access_Window_Amendment.pdf",
+    "ADD-REM-2026-01_Travel_VPN_Exception_Amendment.pdf",
+    "DIR-EU-2026-01_EU_GDPR_Residency_Directive.pdf",
+    "DIR-IN-2026-01_India_CERTIn_Telemetry_Directive.pdf",
+    "NOISE-01_unconventional_memo_vpn_notes.pdf"
+  ],
+  "page_distribution": {
+    "min_pages": 1,
+    "max_pages": 10,
+    "total_pages": 208,
+    "buckets": {
+      "1-2_pages": 21,
+      "3-6_pages": 29,
+      "7-9_pages": 0,
+      "10-15_pages": 10,
+      "16+_pages": 0
+    },
+    "by_tier": {
+      "long_master": {
+        "count": 10,
+        "min": 10,
+        "max": 10,
+        "avg": 10.0
+      },
+      "medium": {
+        "count": 29,
+        "min": 3,
+        "max": 3,
+        "avg": 3.0
+      },
+      "short_addendum": {
+        "count": 16,
+        "min": 1,
+        "max": 1,
+        "avg": 1.0
+      },
+      "edge_noise": {
+        "count": 5,
+        "min": 1,
+        "max": 1,
+        "avg": 1.0
+      }
+    }
+  },
+  "tpcg_verification": {
+    "nodes": 60,
+    "edges": 68,
+    "edge_types": {
+      "AMENDS": 7,
+      "RELATED_TO": 51,
+      "SAME_POLICY": 2,
+      "SUPERSEDES": 8
+    }
+  },
+  "ground_truth_manifest": {
+    "path": "data\\ground_truth.jsonl",
+    "total_cases": 40,
+    "verdict_counts": {
+      "RESOLVED": 22,
+      "CONFLICT": 8,
+      "ABSTAIN": 10
+    },
+    "scenario_counts": {
+      "multihop_supersedes_current": 6,
+      "point_in_time_historical": 2,
+      "partial_amends_modified_clause": 6,
+      "partial_amends_unchanged_clause": 1,
+      "same_policy_continuity": 2,
+      "regional_scope_isolation": 4,
+      "long_master_policy_control": 1,
+      "unresolved_conflict": 6,
+      "unresolved_conflict_compare": 2,
+      "abstention_missing_topic": 10
+    }
+  },
+  "documents": [
+    {
+      "filename": "POL-ISP-2026-01_Enterprise_Information_Security_Policy.pdf",
+      "tier": "long_master",
+      "policy_id": "POL-ISP-2026-01",
+      "version": "3.0",
+      "effective_date": "2026-01-15",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-IAM-2026-01",
+        "POL-CLD-2026-01",
+        "POL-IRP-2026-01"
+      ],
+      "pages": 10,
+      "in_demo_pack": true
+    },
+    {
+      "filename": "POL-IAM-2026-01_Identity_and_Access_Management_Standard.pdf",
+      "tier": "long_master",
+      "policy_id": "POL-IAM-2026-01",
+      "version": "2.0",
+      "effective_date": "2026-02-01",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-ISP-2026-01",
+        "POL-PAM-2025"
+      ],
+      "pages": 10,
+      "in_demo_pack": true
+    },
+    {
+      "filename": "POL-CLD-2026-01_Cloud_and_Data_Governance_Policy.pdf",
+      "tier": "long_master",
+      "policy_id": "POL-CLD-2026-01",
+      "version": "2.0",
+      "effective_date": "2026-01-20",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-CRY-2026-01",
+        "POL-SOC-2026"
+      ],
+      "pages": 10,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-IRP-2026-01_Incident_Response_and_Business_Continuity_Standard.pdf",
+      "tier": "long_master",
+      "policy_id": "POL-IRP-2026-01",
+      "version": "2.1",
+      "effective_date": "2026-03-01",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-ISP-2026-01",
+        "POL-DRP-2025"
+      ],
+      "pages": 10,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-TPRM-2026-01_Third_Party_and_Contractor_Security_Policy.pdf",
+      "tier": "long_master",
+      "policy_id": "POL-TPRM-2026-01",
+      "version": "2.0",
+      "effective_date": "2026-02-15",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-IAM-2026-01"
+      ],
+      "pages": 10,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-END-2026-01_Endpoint_and_Device_Hardening_Standard.pdf",
+      "tier": "long_master",
+      "policy_id": "POL-END-2026-01",
+      "version": "1.2",
+      "effective_date": "2026-01-10",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-MDM-2025"
+      ],
+      "pages": 10,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-CRY-2026-01_Cryptographic_and_Key_Management_Policy.pdf",
+      "tier": "long_master",
+      "policy_id": "POL-CRY-2026-01",
+      "version": "2.0",
+      "effective_date": "2026-03-15",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-CLD-2026-01"
+      ],
+      "pages": 10,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-AUD-2026-01_Audit_and_Logging_Compliance_Policy.pdf",
+      "tier": "long_master",
+      "policy_id": "POL-AUD-2026-01",
+      "version": "1.1",
+      "effective_date": "2026-02-10",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-SIEM-2025"
+      ],
+      "pages": 10,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-REM-2026-01_Remote_Work_and_Zero_Trust_Access_Standard.pdf",
+      "tier": "long_master",
+      "policy_id": "POL-REM-2026-01",
+      "version": "3.0",
+      "effective_date": "2026-04-01",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-ISP-2026-01",
+        "POL-END-2026-01"
+      ],
+      "pages": 10,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-DLP-2026-01_Data_Classification_and_Loss_Prevention_Policy.pdf",
+      "tier": "long_master",
+      "policy_id": "POL-DLP-2026-01",
+      "version": "1.0",
+      "effective_date": "2026-01-25",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-CLD-2026-01"
+      ],
+      "pages": 10,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-VPN-V1-2024_Remote_VPN_Standard_v1.pdf",
+      "tier": "medium",
+      "policy_id": "POL-VPN-V1-2024",
+      "version": "1.0",
+      "effective_date": "2024-02-01",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": true
+    },
+    {
+      "filename": "POL-VPN-V2-2025_Remote_VPN_Standard_v2.pdf",
+      "tier": "medium",
+      "policy_id": "POL-VPN-V2-2025",
+      "version": "2.0",
+      "effective_date": "2025-03-01",
+      "scope": "GLOBAL",
+      "supersedes": "POL-VPN-V1-2024",
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": true
+    },
+    {
+      "filename": "POL-VPN-V3-2026_Remote_VPN_Standard_v3.pdf",
+      "tier": "medium",
+      "policy_id": "POL-VPN-V3-2026",
+      "version": "3.0",
+      "effective_date": "2026-02-01",
+      "scope": "GLOBAL",
+      "supersedes": "POL-VPN-V2-2025",
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": true
+    },
+    {
+      "filename": "POL-MFA-V1-2024_Authentication_Standard_v1.pdf",
+      "tier": "medium",
+      "policy_id": "POL-MFA-V1-2024",
+      "version": "1.0",
+      "effective_date": "2024-01-15",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-MFA-V2-2025_Authentication_Standard_v2.pdf",
+      "tier": "medium",
+      "policy_id": "POL-MFA-V2-2025",
+      "version": "2.0",
+      "effective_date": "2025-04-10",
+      "scope": "GLOBAL",
+      "supersedes": "POL-MFA-V1-2024",
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-MFA-V3-2026_Authentication_Standard_v3.pdf",
+      "tier": "medium",
+      "policy_id": "POL-MFA-V3-2026",
+      "version": "3.0",
+      "effective_date": "2026-03-10",
+      "scope": "GLOBAL",
+      "supersedes": "POL-MFA-V2-2025",
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-CSK-V1-2024_Cloud_Secrets_Standard_v1.pdf",
+      "tier": "medium",
+      "policy_id": "POL-CSK-V1-2024",
+      "version": "1.0",
+      "effective_date": "2024-03-01",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-CSK-V2-2025_Cloud_Secrets_Standard_v2.pdf",
+      "tier": "medium",
+      "policy_id": "POL-CSK-V2-2025",
+      "version": "2.0",
+      "effective_date": "2025-05-15",
+      "scope": "GLOBAL",
+      "supersedes": "POL-CSK-V1-2024",
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-CSK-V3-2026_Cloud_Secrets_Standard_v3.pdf",
+      "tier": "medium",
+      "policy_id": "POL-CSK-V3-2026",
+      "version": "3.0",
+      "effective_date": "2026-04-15",
+      "scope": "GLOBAL",
+      "supersedes": "POL-CSK-V2-2025",
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-PAT-V1-2024_Vulnerability_Patch_SLA_v1.pdf",
+      "tier": "medium",
+      "policy_id": "POL-PAT-V1-2024",
+      "version": "1.0",
+      "effective_date": "2024-04-01",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-PAT-V2-2025_Vulnerability_Patch_SLA_v2.pdf",
+      "tier": "medium",
+      "policy_id": "POL-PAT-V2-2025",
+      "version": "2.0",
+      "effective_date": "2025-06-01",
+      "scope": "GLOBAL",
+      "supersedes": "POL-PAT-V1-2024",
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-PAT-V3-2026_Vulnerability_Patch_SLA_v3.pdf",
+      "tier": "medium",
+      "policy_id": "POL-PAT-V3-2026",
+      "version": "3.0",
+      "effective_date": "2026-05-01",
+      "scope": "GLOBAL",
+      "supersedes": "POL-PAT-V2-2025",
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-BCK-STD-01_v1_2024_Backup_Standard.pdf",
+      "tier": "medium",
+      "policy_id": "POL-BCK-STD-01",
+      "version": "1.0",
+      "effective_date": "2024-05-01",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-BCK-STD-01_v2_2025_Backup_Standard.pdf",
+      "tier": "medium",
+      "policy_id": "POL-BCK-STD-01",
+      "version": "2.0",
+      "effective_date": "2025-07-01",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-K8S-STD-02_v1_2024_Kubernetes_Security.pdf",
+      "tier": "medium",
+      "policy_id": "POL-K8S-STD-02",
+      "version": "1.0",
+      "effective_date": "2024-06-15",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-K8S-STD-02_v2_2026_Kubernetes_Security.pdf",
+      "tier": "medium",
+      "policy_id": "POL-K8S-STD-02",
+      "version": "2.0",
+      "effective_date": "2026-01-30",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-RET-OPS-2025_Telemetry_Minimization_Policy.pdf",
+      "tier": "medium",
+      "policy_id": "POL-RET-OPS-2025",
+      "version": "1.0",
+      "effective_date": "2025-02-01",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": true
+    },
+    {
+      "filename": "POL-RET-LEG-2025_Statutory_Log_Preservation_Policy.pdf",
+      "tier": "medium",
+      "policy_id": "POL-RET-LEG-2025",
+      "version": "1.0",
+      "effective_date": "2025-02-15",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": true
+    },
+    {
+      "filename": "POL-BYOD-IT-2025_Flexible_Mobile_Productivity_Policy.pdf",
+      "tier": "medium",
+      "policy_id": "POL-BYOD-IT-2025",
+      "version": "1.0",
+      "effective_date": "2025-08-01",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-BYOD-SEC-2025_Zero_Trust_Unmanaged_Device_Policy.pdf",
+      "tier": "medium",
+      "policy_id": "POL-BYOD-SEC-2025",
+      "version": "1.0",
+      "effective_date": "2025-08-10",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-DEV-PRO-2026_Engineering_AI_Copilot_Enablement_Policy.pdf",
+      "tier": "medium",
+      "policy_id": "POL-DEV-PRO-2026",
+      "version": "1.0",
+      "effective_date": "2026-02-10",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-DEV-INF-2026_Source_Code_VPC_Boundary_Policy.pdf",
+      "tier": "medium",
+      "policy_id": "POL-DEV-INF-2026",
+      "version": "1.0",
+      "effective_date": "2026-02-20",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-SSO-2025_Federation_Standard.pdf",
+      "tier": "medium",
+      "policy_id": "POL-SSO-2025",
+      "version": "1.0",
+      "effective_date": "2025-01-10",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-IAM-2026-01"
+      ],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-API-2025_API_Gateway_Security.pdf",
+      "tier": "medium",
+      "policy_id": "POL-API-2025",
+      "version": "1.0",
+      "effective_date": "2025-03-20",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-CRY-2026-01"
+      ],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-SIEM-2025_Security_Monitoring_Standard.pdf",
+      "tier": "medium",
+      "policy_id": "POL-SIEM-2025",
+      "version": "1.0",
+      "effective_date": "2025-05-01",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-AUD-2026-01"
+      ],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-PAM-2025_Privileged_Access_Vaulting.pdf",
+      "tier": "medium",
+      "policy_id": "POL-PAM-2025",
+      "version": "1.0",
+      "effective_date": "2025-06-15",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-IAM-2026-01"
+      ],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-DRP-2025_Cloud_Disaster_Recovery_Standard.pdf",
+      "tier": "medium",
+      "policy_id": "POL-DRP-2025",
+      "version": "1.0",
+      "effective_date": "2025-09-01",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-IRP-2026-01"
+      ],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-MDM-2025_Mobile_Fleet_Management.pdf",
+      "tier": "medium",
+      "policy_id": "POL-MDM-2025",
+      "version": "1.0",
+      "effective_date": "2025-10-01",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-END-2026-01"
+      ],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "POL-SOC-2026_Cloud_Posture_CSPM_Standard.pdf",
+      "tier": "medium",
+      "policy_id": "POL-SOC-2026",
+      "version": "1.0",
+      "effective_date": "2026-01-12",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-CLD-2026-01"
+      ],
+      "pages": 3,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "ADD-TPRM-2026-01_Contractor_Access_Window_Amendment.pdf",
+      "tier": "short_addendum",
+      "policy_id": "ADD-TPRM-2026-01",
+      "version": "1.1",
+      "effective_date": "2026-04-05",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": "POL-TPRM-2026-01",
+      "related_to": [],
+      "pages": 1,
+      "in_demo_pack": true
+    },
+    {
+      "filename": "ADD-REM-2026-01_Travel_VPN_Exception_Amendment.pdf",
+      "tier": "short_addendum",
+      "policy_id": "ADD-REM-2026-01",
+      "version": "1.1",
+      "effective_date": "2026-05-01",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": "POL-REM-2026-01",
+      "related_to": [],
+      "pages": 1,
+      "in_demo_pack": true
+    },
+    {
+      "filename": "ADD-CRY-2026-01_TLS_Cipher_Suite_Amendment.pdf",
+      "tier": "short_addendum",
+      "policy_id": "ADD-CRY-2026-01",
+      "version": "1.1",
+      "effective_date": "2026-04-20",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": "POL-CRY-2026-01",
+      "related_to": [],
+      "pages": 1,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "ADD-AUD-2026-01_Immutable_Log_Clock_Amendment.pdf",
+      "tier": "short_addendum",
+      "policy_id": "ADD-AUD-2026-01",
+      "version": "1.1",
+      "effective_date": "2026-03-25",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": "POL-AUD-2026-01",
+      "related_to": [],
+      "pages": 1,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "ADD-END-2026-01_Screen_Lock_Timeout_Amendment.pdf",
+      "tier": "short_addendum",
+      "policy_id": "ADD-END-2026-01",
+      "version": "1.1",
+      "effective_date": "2026-03-18",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": "POL-END-2026-01",
+      "related_to": [],
+      "pages": 1,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "ADD-DLP-2026-01_USB_Storage_Block_Amendment.pdf",
+      "tier": "short_addendum",
+      "policy_id": "ADD-DLP-2026-01",
+      "version": "1.1",
+      "effective_date": "2026-04-12",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": "POL-DLP-2026-01",
+      "related_to": [],
+      "pages": 1,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "ADD-IRP-2026-01_Ransomware_Escalation_Amendment.pdf",
+      "tier": "short_addendum",
+      "policy_id": "ADD-IRP-2026-01",
+      "version": "1.1",
+      "effective_date": "2026-05-10",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": "POL-IRP-2026-01",
+      "related_to": [],
+      "pages": 1,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "DIR-EU-2026-01_EU_GDPR_Residency_Directive.pdf",
+      "tier": "short_addendum",
+      "policy_id": "DIR-EU-2026-01",
+      "version": "1.0",
+      "effective_date": "2026-02-25",
+      "scope": "EU",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-CLD-2026-01"
+      ],
+      "pages": 1,
+      "in_demo_pack": true
+    },
+    {
+      "filename": "DIR-IN-2026-01_India_CERTIn_Telemetry_Directive.pdf",
+      "tier": "short_addendum",
+      "policy_id": "DIR-IN-2026-01",
+      "version": "1.0",
+      "effective_date": "2026-03-05",
+      "scope": "IN",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-AUD-2026-01"
+      ],
+      "pages": 1,
+      "in_demo_pack": true
+    },
+    {
+      "filename": "DIR-US-2026-01_US_FedRAMP_Boundary_Directive.pdf",
+      "tier": "short_addendum",
+      "policy_id": "DIR-US-2026-01",
+      "version": "1.0",
+      "effective_date": "2026-03-12",
+      "scope": "US",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-CRY-2026-01"
+      ],
+      "pages": 1,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "DIR-EU-2026-02_EU_Contractor_Biometric_Prohibition.pdf",
+      "tier": "short_addendum",
+      "policy_id": "DIR-EU-2026-02",
+      "version": "1.0",
+      "effective_date": "2026-04-02",
+      "scope": "EU",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-TPRM-2026-01"
+      ],
+      "pages": 1,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "DIR-IN-2026-02_India_DPDP_Breach_Notice_Directive.pdf",
+      "tier": "short_addendum",
+      "policy_id": "DIR-IN-2026-02",
+      "version": "1.0",
+      "effective_date": "2026-04-08",
+      "scope": "IN",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-IRP-2026-01"
+      ],
+      "pages": 1,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "DIR-US-2026-02_US_SOX_Privileged_Review_Directive.pdf",
+      "tier": "short_addendum",
+      "policy_id": "DIR-US-2026-02",
+      "version": "1.0",
+      "effective_date": "2026-04-14",
+      "scope": "US",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-IAM-2026-01"
+      ],
+      "pages": 1,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "ADV-ZERO-2026-01_Zero_Trust_Architecture_Reference.pdf",
+      "tier": "short_addendum",
+      "policy_id": "ADV-ZERO-2026-01",
+      "version": "1.0",
+      "effective_date": "2026-04-18",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-ISP-2026-01",
+        "POL-REM-2026-01"
+      ],
+      "pages": 1,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "ADV-CLOUD-2026-01_Shared_Responsibility_Matrix.pdf",
+      "tier": "short_addendum",
+      "policy_id": "ADV-CLOUD-2026-01",
+      "version": "1.0",
+      "effective_date": "2026-04-22",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-CLD-2026-01",
+        "POL-SOC-2026"
+      ],
+      "pages": 1,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "ADV-KEY-2026-01_HSM_Custody_Checklist.pdf",
+      "tier": "short_addendum",
+      "policy_id": "ADV-KEY-2026-01",
+      "version": "1.0",
+      "effective_date": "2026-04-25",
+      "scope": "GLOBAL",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [
+        "POL-CRY-2026-01",
+        "POL-PAM-2025"
+      ],
+      "pages": 1,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "NOISE-01_unconventional_memo_vpn_notes.pdf",
+      "tier": "edge_noise",
+      "policy_id": null,
+      "version": null,
+      "effective_date": "14th March, 2025",
+      "scope": "Internal | Not for Clients",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [],
+      "pages": 1,
+      "in_demo_pack": true
+    },
+    {
+      "filename": "NOISE-02_legacy_scanned_checklist_draft.pdf",
+      "tier": "edge_noise",
+      "policy_id": null,
+      "version": null,
+      "effective_date": "Q2 2024",
+      "scope": null,
+      "supersedes": null,
+      "amends": null,
+      "related_to": [],
+      "pages": 1,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "NOISE-03_vendor_onboarding_faq_sheet.pdf",
+      "tier": "edge_noise",
+      "policy_id": null,
+      "version": null,
+      "effective_date": "05/04/2025",
+      "scope": null,
+      "supersedes": null,
+      "amends": null,
+      "related_to": [],
+      "pages": 1,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "NOISE-04_cloud_egress_slack_summary.pdf",
+      "tier": "edge_noise",
+      "policy_id": null,
+      "version": null,
+      "effective_date": "April 2026",
+      "scope": null,
+      "supersedes": null,
+      "amends": null,
+      "related_to": [],
+      "pages": 1,
+      "in_demo_pack": false
+    },
+    {
+      "filename": "NOISE-05_regional_branch_notice_apac.pdf",
+      "tier": "edge_noise",
+      "policy_id": null,
+      "version": null,
+      "effective_date": "2025-11-12",
+      "scope": "Regional (APAC)",
+      "supersedes": null,
+      "amends": null,
+      "related_to": [],
+      "pages": 1,
+      "in_demo_pack": false
+    }
+  ]
+}

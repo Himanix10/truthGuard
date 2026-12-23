@@ -1,13 +1,13 @@
 {
-  "timestamp": "2026-11-02 12:24:23",
+  "timestamp": "2026-12-08 18:39:00",
   "total_test_cases": 26,
-  "elapsed_seconds": 12.38,
+  "elapsed_seconds": 50.71,
   "metrics": {
     "retrieval_recall_at_5": 100.0,
     "mean_reciprocal_rank": 0.9615,
     "evidence_coverage_pct": 95.12,
     "obsolete_suppression_pct": 100.0,
-    "outcome_accuracy_pct": 96.15,
+    "outcome_accuracy_pct": 100.0,
     "citation_precision_pct": 100.0,
     "abstention_precision_pct": 100.0,
     "anti_naive_recency_pct": 100.0
@@ -45,7 +45,7 @@
     },
     "Genuine Policy Conflict": {
       "total": 3,
-      "passed": 2,
+      "passed": 3,
       "retrieval_hits": 3
     },
     "Insufficient Evidence and Abstention": {
@@ -90,7 +90,7 @@
       "reciprocal_rank": 1.0,
       "snippets_covered": 3,
       "snippets_total": 3,
-      "final_answer": "Based on O/o Accountant General (A&E) -I, Mah. (dated 04/10/2023):\n\u2022 The matter regarding admissibility of travel by Van...",
+      "final_answer": "Based on O/o Accountant General (A&E) -I, Mah. (dated 04/10/2023):\n\u2022 allow Central Government employees to travel by Van...",
       "resolution_basis": "Critic returned PASS \u2014 no adversarial issues identified."
     },
     {
@@ -104,7 +104,7 @@
       "reciprocal_rank": 1.0,
       "snippets_covered": 2,
       "snippets_total": 2,
-      "final_answer": "Based on Illustrative sample for software testing \u2014 not an official policy (dated July 13, 2022):\n\u2022 This Policy sets out...",
+      "final_answer": "Based on Illustrative sample for software testing \u2014 not an official policy (dated July 13, 2022):\n\u2022 Development Policy F...",
       "resolution_basis": "Critic raised only minor issues; no conflicts blocked resolution."
     },
     {
@@ -132,7 +132,7 @@
       "reciprocal_rank": 1.0,
       "snippets_covered": 1,
       "snippets_total": 1,
-      "final_answer": "Based on Illustrative sample for software testing \u2014 not an official policy (dated July 13, 2022):\n\u2022 supported by a credi...",
+      "final_answer": "Based on Illustrative sample for software testing \u2014 not an official policy (dated July 13, 2022):\n\u2022 Prior Action means a...",
       "resolution_basis": "Critic returned PASS \u2014 no adversarial issues identified."
     },
     {
@@ -171,10 +171,10 @@
       "actual_outcome": "RESOLVED",
       "outcome_passed": true,
       "retrieval_hit": true,
-      "reciprocal_rank": 1.0,
+      "reciprocal_rank": 0.5,
       "snippets_covered": 2,
       "snippets_total": 2,
-      "final_answer": "Based on Standard Operating Procedure (dated 2024-01-01):\n\u2022 Standard Operating Procedure [1]\n\u2022 Version: 2.0 [1]\n\u2022 Scope:...",
+      "final_answer": "Based on Standard Operating Procedure (dated 2023-01-01):\n\u2022 Standard Operating Procedure [1]\n\u2022 Version: 1.0 [1]\n\u2022 Scope:...",
       "resolution_basis": "Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'sop_ops_v2.txt' explicitly supersedes/amends: SOP-OPS-100, sop_ops_v1.txt. 'sop_ops_v2.txt' transitively supersedes 'sop_ops_v1.txt' along directed graph lineage: ad0c38f6_sop_ops_v2.txt -> f7c09a5f_sop_ops_v1.txt via relationships [SAME_POLICY]. Retained 4 verified claim(s); pruned 2 ungrounded or invalidly cited claim(s)."
     },
     {
@@ -203,7 +203,7 @@
       "snippets_covered": 2,
       "snippets_total": 2,
       "final_answer": "Based on Global Information Security Policy (dated 2025-02-01):\n\u2022 Global Information Security Policy [1]\n\u2022 Policy ID: PO...",
-      "resolution_basis": "Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'pol_sec_2025.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, POL-SEC-2022-001, pol_sec_2021.txt, pol_sec_2022.txt. 'pol_sec_2022.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, pol_sec_2021.txt. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES, SUPERSEDES]. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2022.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt via relationships [SUPERSEDES]. 'pol_sec_2022.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES]. Retained 5 verified claim(s); pruned 2 ungrounded or invalidly cited claim(s)."
+      "resolution_basis": "Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'pol_sec_2025.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, POL-SEC-2022-001, pol_sec_2021.txt, pol_sec_2022.txt. 'pol_sec_2022.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, pol_sec_2021.txt. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2022.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt via relationships [SUPERSEDES]. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES, SUPERSEDES]. 'pol_sec_2022.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES]. Retained 5 verified claim(s); pruned 2 ungrounded or invalidly cited claim(s)."
     },
     {
       "test_id": "REAL_11_MULTIHOP_GOVERNING_IDENTIFICATION",
@@ -213,11 +213,11 @@
       "actual_outcome": "RESOLVED",
       "outcome_passed": true,
       "retrieval_hit": true,
-      "reciprocal_rank": 0.5,
+      "reciprocal_rank": 1.0,
       "snippets_covered": 2,
       "snippets_total": 2,
-      "final_answer": "Based on Global Information Security Policy (dated 2022-01-01):\n\u2022 Policy ID: POL-SEC-2022-001 [1]\n\u2022 Parent Policy: POL-S...",
-      "resolution_basis": "Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'pol_sec_2022.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, pol_sec_2021.txt. 'pol_sec_2025.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, POL-SEC-2022-001, pol_sec_2021.txt, pol_sec_2022.txt. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES, SUPERSEDES]. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2022.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt via relationships [SUPERSEDES]. 'pol_sec_2022.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES]. Retained 8 verified claim(s); pruned 3 ungrounded or invalidly cited claim(s)."
+      "final_answer": "Based on Global Information Security Policy (dated 2025-02-01):\n\u2022 Policy ID: POL-SEC-2025-009 [1]\n\u2022 Parent Policy: POL-S...",
+      "resolution_basis": "Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'pol_sec_2025.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, POL-SEC-2022-001, pol_sec_2021.txt, pol_sec_2022.txt. 'pol_sec_2022.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, pol_sec_2021.txt. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2022.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt via relationships [SUPERSEDES]. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES, SUPERSEDES]. 'pol_sec_2022.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES]. Retained 8 verified claim(s); pruned 3 ungrounded or invalidly cited claim(s)."
     },
     {
       "test_id": "REAL_12_MULTIHOP_OBSOLETE_CHAIN_PASSAGES",
@@ -231,7 +231,7 @@
       "snippets_covered": 1,
       "snippets_total": 1,
       "final_answer": "Based on Legacy Security Standard (dated 2021-01-01):\n\u2022 Effective Date: 2021-01-01 [1]\n\u2022 Effective Date: 2025-02-01 [2]\n...",
-      "resolution_basis": "Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'pol_sec_2025.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, POL-SEC-2022-001, pol_sec_2021.txt, pol_sec_2022.txt. 'pol_sec_2022.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, pol_sec_2021.txt. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES, SUPERSEDES]. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2022.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt via relationships [SUPERSEDES]. 'pol_sec_2022.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES]. Retained 4 verified claim(s); pruned 3 ungrounded or invalidly cited claim(s)."
+      "resolution_basis": "Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'pol_sec_2025.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, POL-SEC-2022-001, pol_sec_2021.txt, pol_sec_2022.txt. 'pol_sec_2022.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, pol_sec_2021.txt. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2022.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt via relationships [SUPERSEDES]. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES, SUPERSEDES]. 'pol_sec_2022.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES]. Retained 4 verified claim(s); pruned 3 ungrounded or invalidly cited claim(s)."
     },
     {
       "test_id": "REAL_13_DATA_GOVERNANCE_PARTIAL_AMENDMENT",
@@ -272,8 +272,8 @@
       "reciprocal_rank": 1.0,
       "snippets_covered": 2,
       "snippets_total": 2,
-      "final_answer": "Based on APAC Regional Data Governance (dated November 1, 2026):\n\u2022 Scope: Regional (APAC) [1]\n\u2022 Scope: Global [2]\n\nTempo...",
-      "resolution_basis": "Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: '6605bf30_apac_governance.pdf' explicitly supersedes/amends: 8c126522_global_governance.txt. 'global_governance.txt' explicitly supersedes/amends: apac_governance.pdf. 'global_governance.txt' remains the governing baseline policy for global operations and regions outside 'Regional (APAC)'. Regional addendum 'apac_governance.pdf' applies only within 'Regional (APAC)' and does not invalidate the global baseline."
+      "final_answer": "Based on APAC Regional Data Governance (dated November 1, 2026):\n\u2022 Scope: Regional (APAC) [1]",
+      "resolution_basis": "Critic returned PASS \u2014 no adversarial issues identified."
     },
     {
       "test_id": "REAL_16_DEPARTMENTAL_SCOPE_HR",
@@ -308,14 +308,14 @@
       "category": "Genuine Policy Conflict",
       "question": "Can DPF-POL.01 and DPF-POL.02 both be treated as simultaneously governing if their tranche conditions conflict?",
       "expected_outcome": "CONFLICT",
-      "actual_outcome": "ABSTAIN",
-      "outcome_passed": false,
+      "actual_outcome": "CONFLICT",
+      "outcome_passed": true,
       "retrieval_hit": true,
       "reciprocal_rank": 1.0,
       "snippets_covered": 2,
       "snippets_total": 2,
       "final_answer": "",
-      "resolution_basis": ""
+      "resolution_basis": "No explicit SUPERSEDES or AMENDS metadata found to resolve the conflict. Human review or authoritative clarification is required."
     },
     {
       "test_id": "REAL_19_CYCLIC_POLICY_CLASH",
@@ -412,7 +412,7 @@
       "reciprocal_rank": 1.0,
       "snippets_covered": 0,
       "snippets_total": 1,
-      "final_answer": "Based on O/o Accountant General (A&E) -I, Mah. (dated 04/10/2023):\n\u2022 Accountant General\u2019s order dated 28/09/2023) [1]\n\u2022 ...",
+      "final_answer": "Based on O/o Accountant General (A&E) -I, Mah. (dated 04/10/2023):\n\u2022 Subject: Admissibility to travel by Vande Bharat Ex...",
       "resolution_basis": "Critic returned PASS \u2014 no adversarial issues identified."
     },
     {

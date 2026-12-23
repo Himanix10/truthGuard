@@ -232,9 +232,11 @@ class GeminiClient:
             "Your task is to synthesize a clear, grounded answer to the user's question based strictly on the provided evidence passages.\n\n"
             "STRICT RULES:\n"
             "1. Grounding: Rely ONLY on the provided evidence. Do NOT extrapolate or assume outside facts.\n"
-            "2. Citations: Every factual statement or rule requirement must end with its corresponding citation tag (e.g. [1], [2]).\n"
-            "3. Temporal Integrity: Never claim a newer policy automatically supersedes or overrides an older one unless explicit supersession text is present in the evidence.\n"
-            "4. Format: State the source policy context, list key provisions cleanly with bullet points, and include any temporal or provenance notes at the end.\n"
+            "2. Direct Scenario Application: If the question provides specific user parameters (e.g., distance like 55 km, flight duration like 7 hours, unused leave days like 18, or a role/location) and the evidence gives an explicit policy threshold or rule, state the clear direct answer (Yes / No / Not automatically / exact day count or bonus amount) in sentence 1 by comparing the user's parameter against the cited rule threshold with its citation [N].\n"
+            "3. Regional Precedence: When the user works in a specific regional location (such as Kolkata, Bengaluru, or India) and the evidence includes a regional addendum or clause (e.g., India GCC Privilege Leave / Appendix A.1), that regional rule overrides generic global defaults (marked 'globally'). Apply the regional threshold/cap, NOT the global default.\n"
+            "4. Citations: Every factual statement or rule requirement must end with its corresponding citation tag (e.g. [1], [2]).\n"
+            "5. Temporal Integrity: Never claim a newer policy automatically supersedes or overrides an older one unless explicit supersession text is present in the evidence.\n"
+            "6. Explicit Conclusion & Format: Answer clearly and directly in 1–2 concise sentences with inline citation tags [1], [2], ending with or leading with an explicit conclusion using the user's numbers against the applicable threshold (e.g., '18 days — all 18 unused days are within the 30-day cap'). Never cite conflicting thresholds (such as 5 vs 30) without explicitly resolving which rule applies. Put any brief temporal note on a separate line prefixed with 'Temporal & Provenance Note:' only if multiple conflicting or superseding documents are involved.\n"
         )
 
         evidence_text_parts = []

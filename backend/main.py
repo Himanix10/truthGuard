@@ -3,12 +3,12 @@ import uuid
 import re
 from pathlib import Path
 from typing import Optional, List
-import pymupdf as fitz
 from fastapi import FastAPI, UploadFile, File, HTTPException, Query, Body, APIRouter
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from metadata_extractor import extract_document_metadata, DocumentMetadata
+from app.ingestion.pdf_extractor import extract_pdf_text
 from tpcg import TemporalProvenanceConflictGraph
 from conflict_detector import ConflictDetector
 from comparator import compare_two_documents, CompareRequest
@@ -141,28 +141,17 @@ def get_original_filename(saved_filename: str) -> str:
 
 def extract_text_from_pdf(file_path: Path) -> str:
     """
-    Extracts text from a PDF file using PyMuPDF (fitz).
+    Extracts text from a PDF file using PyMuPDF (fitz) with pypdf fallback.
     """
     try:
-        doc = fitz.open(file_path)
+        return extract_pdf_text(file_path)
     except Exception as e:
-        if file_path.stat().st_size == 0:
+        if file_path.exists() and file_path.stat().st_size == 0:
             return ""
         raise HTTPException(
             status_code=400,
             detail=f"Unable to parse PDF document: {str(e)}",
         )
-
-    try:
-        if len(doc) == 0:
-            return ""
-
-        extracted_pages = []
-        for page in doc:
-            extracted_pages.append(page.get_text())
-        return "".join(extracted_pages)
-    finally:
-        doc.close()
 
 
 def extract_text_from_txt(file_path: Path) -> str:

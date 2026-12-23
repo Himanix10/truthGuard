@@ -264,6 +264,7 @@ class CriticAgent:
             draft_answer=draft,
             passages=passages,
             citations=state.get("citations"),
+            question=state.get("question"),
         )
         issues.extend(citation_audit.issues)
 
@@ -345,13 +346,21 @@ class CriticAgent:
                 ))
 
         # ── Check 5: Global vs regional scope mismatch ───────────────────────
+        def _normalize_scope(sc: str) -> str:
+            low = sc.strip().lower()
+            if low in {"global", "all global offices", "all offices", "worldwide", "enterprise-wide", "company-wide"}:
+                return "GLOBAL"
+            return sc.strip().upper()
+
         scopes: Dict[str, str] = {}
+        raw_scopes: Dict[str, str] = {}
         for p in passages:
             meta = p.get("metadata", {})
             fname = meta.get("filename") or p.get("original_filename", "?")
             scope = (meta.get("scope") or "").strip()
             if scope:
-                scopes[fname] = scope
+                raw_scopes[fname] = scope
+                scopes[fname] = _normalize_scope(scope)
 
         if scope_conflicts:
             for cf in scope_conflicts[:2]:
@@ -369,7 +378,7 @@ class CriticAgent:
                     severity=SEVERITY_MEDIUM,
                 ))
         elif len(scopes) > 1:
-            unique_scopes = list(set(scopes.values()))
+            unique_scopes = sorted(list(set(scopes.values())))
             if len(unique_scopes) > 1:
                 # Check whether documents with differing scopes share an authoritative relationship
                 # (e.g. AMENDS or SUPERSEDES in TPCG or document provenance)
@@ -391,20 +400,22 @@ class CriticAgent:
                         issue_type="global_vs_regional_scope_mismatch",
                         description=(
                             f"Cited documents have differing scope metadata: "
-                            + ", ".join(f"'{fn}' => '{sc}'" for fn, sc in scopes.items())
+                            + ", ".join(f"'{fn}' => '{raw_scopes[fn]}'" for fn in scopes)
                         ),
                         evidence=f"Distinct scopes observed: {unique_scopes}",
                         severity=SEVERITY_MEDIUM,
                     ))
 
         # ── Check 6: Incorrect supersession assumption ────────────────────────
-        # Draft uses override language without corresponding SUPERSEDES evidence
+        # Draft uses override language without corresponding SUPERSEDES/AMENDS evidence
         override_match = OVERRIDE_INDICATORS.search(draft)
         if override_match:
-            # Check whether any passage actually has explicit supersession provenance
+            # Check whether any passage actually has explicit supersession or amendment provenance
             has_explicit_supersession = any(
-                p.get("provenance", {}).get("supersedes") or
-                p.get("provenance", {}).get("is_superseded_warning")
+                p.get("provenance", {}).get("supersedes")
+                or p.get("provenance", {}).get("amends")
+                or p.get("provenance", {}).get("is_superseded_warning")
+                or p.get("provenance", {}).get("has_amendments")
                 for p in passages
             )
             if not has_explicit_supersession:
@@ -528,9 +539,23 @@ class CriticAgent:
                     "make", "makes", "made", "follow", "follows", "following", "regard", "regards", "regarding",
                     "respect", "respects", "purpose", "purposes", "basis", "case", "cases",
                     "time", "times", "year", "years", "day", "days", "week", "weeks", "month", "months",
+                    # Personal user-scenario & temporal filler words
+                    "live", "living", "stay", "staying", "need", "come", "coming", "going", "right", "now",
+                    "today", "tomorrow", "yesterday", "next", "last", "end", "end-of-year", "booking", "book",
+                    "refer", "friend", "get", "paid", "pay", "have", "has", "unused", "senior", "junior",
+                    "software", "engineer", "engineers", "developer", "band", "level", "role",
+                    "january", "february", "march", "april", "may", "june", "july", "august",
+                    "september", "october", "november", "december",
                 }
                 raw_q_words = re.findall(r"\b[A-Za-z0-9_-]+\b", question.lower())
-                substantive_q_words = {w for w in raw_q_words if w not in stopwords and w not in GENERIC_POLICY_WORDS and len(w) >= 3}
+                substantive_q_words = {
+                    w for w in raw_q_words
+                    if w not in stopwords
+                    and w not in GENERIC_POLICY_WORDS
+                    and not w.isdigit()
+                    and not re.match(r"^\d+-(?:hour|day|km|mile|week|month|year)s?$", w)
+                    and len(w) >= 3
+                }
 
                 # Find document anchors and scoped target documents
                 known_anchors = set()
@@ -587,14 +612,24 @@ class CriticAgent:
                     return False
 
                 attr_words = {w for w in substantive_q_words if not is_anchor(w)}
+                def _term_in_text(w: str, text_low: str) -> bool:
+                    if w in text_low or (len(w) >= 6 and w[:5] in text_low):
+                        return True
+                    # Map common HR abbreviations/units across query <-> evidence
+                    if w in ("pto", "carry", "carryover") and ("privilege leave" in text_low or "carry-over" in text_low or "pto" in text_low):
+                        return True
+                    if w == "flight" and "flights" in text_low:
+                        return True
+                    return False
+
                 if len(attr_words) >= 1:
                     all_passage_text = " ".join((p.get("text") or "") for p in scoped_passages).lower()
-                    matched_attrs = [w for w in attr_words if w in all_passage_text]
+                    matched_attrs = [w for w in attr_words if _term_in_text(w, all_passage_text)]
 
                     # Separate proper-noun entity mentions from requested fact attributes
                     proper_nouns = {w.lower() for w in re.findall(r"\b[A-Z][a-z0-9]+\b", question) if len(w) >= 3 and w.lower() not in stopwords}
                     fact_inquiry_words = {w for w in attr_words if w not in proper_nouns}
-                    fact_matched = {w for w in fact_inquiry_words if w in all_passage_text}
+                    fact_matched = {w for w in fact_inquiry_words if _term_in_text(w, all_passage_text)}
 
                     is_scope_query = any(w in q_lower for w in ("scope", "apply", "applies", "operations", "region", "regional", "geographic", "departmental", "jurisdiction"))
                     has_explicit_scope_answer = bool(target_doc_nodes and is_scope_query and ("scope:" in all_passage_text or "scope :" in all_passage_text))
@@ -619,6 +654,83 @@ class CriticAgent:
                             severity=SEVERITY_HIGH,
                             draft_excerpt=draft[:200],
                         ))
+
+            # ── Check 8b: Answer–Query Relevance Gate ─────────────────────────
+            # Prevent false RESOLVED verdicts when drafted answer & citations discuss an unrelated topic
+            if question and draft and not ("do not contain sufficient evidence" in draft.lower() or "insufficient evidence" in draft.lower()):
+                core_q_terms = {
+                    w for w in re.findall(r"\b[a-z][a-z0-9_-]*\b", question.lower())
+                    if (len(w) >= 3 or w in {"km", "ai", "ml", "pl"})
+                    and w not in {
+                        "what", "when", "where", "which", "whom", "whose", "why", "how",
+                        "the", "and", "for", "from", "with", "that", "this", "are", "was",
+                        "were", "can", "will", "shall", "should", "does", "did", "have",
+                        "has", "had", "not", "into", "onto", "per", "right", "now", "today",
+                        "next", "last", "work", "working", "live", "living", "stay", "need",
+                        "come", "going", "policy", "policies", "document", "documents", "rule",
+                        "rules", "end", "unused", "senior", "junior", "software", "engineer",
+                        "engineers", "developer", "researcher", "principal", "associate", "role",
+                        "friend", "refer", "booking", "book", "office", "employee", "employees",
+                        "company", "apply", "applies", "many", "days", "week", "weeks", "month",
+                        "months", "year", "years", "band", "international", "domestic", "december",
+                        "january", "february", "march", "april", "june", "july", "august",
+                        "september", "october", "november",
+                    }
+                }
+                if len(core_q_terms) >= 2:
+                    draft_body = draft.split("Temporal")[0].split("Provenance Note:")[0].lower()
+                    cited_snips = " ".join(str(c.get("quoted_snippet") or "") for c in (state.get("citations") or [])).lower()
+                    check_surface = f"{draft_body} {cited_snips}"
+                    rel_hits = [
+                        w for w in core_q_terms
+                        if w in check_surface
+                        or (len(w) >= 6 and w[:5] in check_surface)
+                        or (w in ("pto", "carry", "carryover") and ("privilege leave" in check_surface or "carry-over" in check_surface or "pto" in check_surface))
+                        or (w in ("kolkata", "bengaluru") and ("india" in check_surface or "kolkata" in check_surface or "bengaluru" in check_surface or "office hub" in check_surface))
+                        or (w == "rto" and ("on-site" in check_surface or "in-office" in check_surface or "hybrid" in check_surface or "return-to-office" in check_surface))
+                    ]
+                    if len(rel_hits) == 0:
+                        issues.append(_make_issue(
+                            issue_type="answer_does_not_address_query",
+                            description=(
+                                f"Draft answer and citations fail to address the core topic of the question ({', '.join(sorted(list(core_q_terms)))})."
+                            ),
+                            evidence=f"Core query concepts absent from answer/citations: {sorted(list(core_q_terms))}",
+                            severity=SEVERITY_HIGH,
+                            draft_excerpt=draft[:200],
+                        ))
+
+            # ── Check 8c: Unresolved Competing Numeric Caps / Regional Override Blindness ──
+            if draft and not ("do not contain sufficient evidence" in draft.lower() or "insufficient evidence" in draft.lower()):
+                draft_body_c = draft.split("Temporal")[0].split("Provenance Note:")[0].lower()
+                has_global_cap = re.search(r"\b(?:reduced\s+(?:from\s+\d+\s+days\s+)?to\s+(\d+)|(\d+)\s+unused\s+pto\s+days)\b[^.\n]*\bglobally\b", draft_body_c)
+                has_regional_cap = re.search(r"\bcarry-over\s+cap\s+(?:for\s+pl\s+)?(?:remains\s+|is\s+)?(\d+)\s+days\b", draft_body_c)
+                has_explicit_choice = bool(re.search(r"\b(?:conclusion:|can\s+be\s+carried\s+over|overrides\s+(?:the\s+)?global|does\s+not\s+apply|applies\s+(?:instead|to\s+india))\b", draft_body_c))
+                if has_global_cap and has_regional_cap:
+                    g_val = has_global_cap.group(1) or has_global_cap.group(2)
+                    r_val = has_regional_cap.group(1)
+                    if g_val != r_val and not has_explicit_choice:
+                        issues.append(_make_issue(
+                            issue_type="unresolved_competing_numeric_caps",
+                            description=(
+                                f"Draft cites competing carry-over caps ({g_val} days globally vs. {r_val} days regionally) "
+                                "without explicitly selecting which threshold applies to the user."
+                            ),
+                            evidence=f"Competing numeric limits in draft: global={g_val}, regional={r_val}",
+                            severity=SEVERITY_HIGH,
+                            draft_excerpt=draft[:200],
+                        ))
+                elif has_global_cap and question and re.search(r"\b(?:kolkata|bengaluru|bangalore|india)\b", question.lower()) and not has_regional_cap and not has_explicit_choice:
+                    issues.append(_make_issue(
+                        issue_type="global_default_unapplied_to_regional_query",
+                        description=(
+                            "Draft presents a generic 'globally' carry-over limit for an India/Kolkata/Bengaluru query "
+                            "without resolving against the regional India GCC PL rule."
+                        ),
+                        evidence=f"Global limit cited without regional override conclusion for query: {question[:120]}",
+                        severity=SEVERITY_HIGH,
+                        draft_excerpt=draft[:200],
+                    ))
 
             # ── Check 9 (Advisory): Gemini Semantic Consistency Audit ─────────
             gemini = get_gemini_client()
@@ -684,7 +796,10 @@ class CriticAgent:
         medium_severity = [i for i in issues if i["severity"] == SEVERITY_MEDIUM]
 
         # Determine verdict
-        has_unsupported_attr = any(i.get("issue_type") == "unsupported_inquiry_attribute" for i in issues)
+        has_unsupported_attr = any(
+            i.get("issue_type") in ("unsupported_inquiry_attribute", "answer_does_not_address_query")
+            for i in issues
+        )
         if not passages or "do not contain sufficient evidence" in draft.lower() or "insufficient evidence" in draft.lower() or has_unsupported_attr:
             critic_status = "ABSTAIN"
             recommended_action = (

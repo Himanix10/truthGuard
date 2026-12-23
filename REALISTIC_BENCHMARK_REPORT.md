@@ -1,14 +1,14 @@
 # TruthGuard-Chronos: Realistic Policy Evaluation Benchmark Report
 
-**Generated:** 2026-11-02 12:24:23  
+**Generated:** 2026-12-08 18:39:00  
 **Total Verified Test Cases:** 26  
-**Execution Time:** 12.38 seconds  
+**Execution Time:** 50.71 seconds  
 
 ## 1. Executive Summary Scorecard
 
 | Metric Dimension | Target | Actual Score | Status |
 | :--- | :---: | :---: | :---: |
-| **Outcome Classification Accuracy** | 100% | **96.2%** | PASS |
+| **Outcome Classification Accuracy** | 100% | **100.0%** | PASS |
 | **Retrieval Recall@5** | >90% | **100.0%** | PASS |
 | **Mean Reciprocal Rank (MRR)** | >0.85 | **0.962** | PASS |
 | **Evidence Passage Coverage** | >85% | **95.1%** | PASS |
@@ -27,7 +27,7 @@
 | Multi-Hop Policy Lineage | 3/3 | 100.0% | 100.0% |
 | Partial Amendments | 2/2 | 100.0% | 100.0% |
 | Regional and Departmental Scope | 2/2 | 100.0% | 100.0% |
-| Genuine Policy Conflict | 2/3 | 66.7% | 100.0% |
+| Genuine Policy Conflict | 3/3 | 100.0% | 100.0% |
 | Insufficient Evidence and Abstention | 3/3 | 100.0% | 100.0% |
 | Misleading Recency Cues | 2/2 | 100.0% | 100.0% |
 | Exact Identifiers and Section References | 2/2 | 100.0% | 100.0% |
@@ -45,14 +45,14 @@
 - **Question:** What train entitlement applies to government employees traveling by Humsafar Express?
 - **Expected:** `RESOLVED` | **Actual:** `RESOLVED`
 - **Answer Excerpt:** Based on O/o Accountant General (A&E) -I, Mah. (dated 04/10/2023):
-• The matter regarding admissibility of travel by Van...
+• allow Central Government employees to travel by Van...
 - **Resolution Basis:** Critic returned PASS — no adversarial issues identified.
 
 ### [PASS] REAL_03_DPF_CATALOGUE_PURPOSE (Single Active Policy)
 - **Question:** What is the purpose of the Development Policy Financing policy under catalogue DPF-POL.01?
 - **Expected:** `RESOLVED` | **Actual:** `RESOLVED`
 - **Answer Excerpt:** Based on Illustrative sample for software testing — not an official policy (dated July 13, 2022):
-• This Policy sets out...
+• Development Policy F...
 - **Resolution Basis:** Critic raised only minor issues; no conflicts blocked resolution.
 
 ### [PASS] REAL_04_PARAPHRASE_RELOCATION_TRAIN (Semantic Paraphrase Retrieval)
@@ -66,7 +66,7 @@
 - **Question:** What institutional actions must recipient nations fulfill prior to disbursement of developmental policy credit?
 - **Expected:** `RESOLVED` | **Actual:** `RESOLVED`
 - **Answer Excerpt:** Based on Illustrative sample for software testing — not an official policy (dated July 13, 2022):
-• supported by a credi...
+• Prior Action means a...
 - **Resolution Basis:** Critic returned PASS — no adversarial issues identified.
 
 ### [PASS] REAL_06_PARAPHRASE_CORPORATE_ENCRYPTION (Semantic Paraphrase Retrieval)
@@ -87,9 +87,9 @@
 ### [PASS] REAL_08_SOP_VERSION_PROGRESSION (Explicit Supersession)
 - **Question:** Which version of Standard Operating Procedure SOP-OPS-100 is currently active and governing?
 - **Expected:** `RESOLVED` | **Actual:** `RESOLVED`
-- **Answer Excerpt:** Based on Standard Operating Procedure (dated 2024-01-01):
+- **Answer Excerpt:** Based on Standard Operating Procedure (dated 2023-01-01):
 • Standard Operating Procedure [1]
-• Version: 2.0 [1]
+• Version: 1.0 [1]
 • Scope:...
 - **Resolution Basis:** Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'sop_ops_v2.txt' explicitly supersedes/amends: SOP-OPS-100, sop_ops_v1.txt. 'sop_ops_v2.txt' transitively supersedes 'sop_ops_v1.txt' along directed graph lineage: ad0c38f6_sop_ops_v2.txt -> f7c09a5f_sop_ops_v1.txt via relationships [SAME_POLICY]. Retained 4 verified claim(s); pruned 2 ungrounded or invalidly cited claim(s).
 
@@ -108,15 +108,15 @@
 - **Answer Excerpt:** Based on Global Information Security Policy (dated 2025-02-01):
 • Global Information Security Policy [1]
 • Policy ID: PO...
-- **Resolution Basis:** Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'pol_sec_2025.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, POL-SEC-2022-001, pol_sec_2021.txt, pol_sec_2022.txt. 'pol_sec_2022.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, pol_sec_2021.txt. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES, SUPERSEDES]. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2022.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt via relationships [SUPERSEDES]. 'pol_sec_2022.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES]. Retained 5 verified claim(s); pruned 2 ungrounded or invalidly cited claim(s).
+- **Resolution Basis:** Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'pol_sec_2025.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, POL-SEC-2022-001, pol_sec_2021.txt, pol_sec_2022.txt. 'pol_sec_2022.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, pol_sec_2021.txt. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2022.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt via relationships [SUPERSEDES]. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES, SUPERSEDES]. 'pol_sec_2022.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES]. Retained 5 verified claim(s); pruned 2 ungrounded or invalidly cited claim(s).
 
 ### [PASS] REAL_11_MULTIHOP_GOVERNING_IDENTIFICATION (Multi-Hop Policy Lineage)
 - **Question:** Between POL-SEC-2021-BASE, POL-SEC-2022-001, and POL-SEC-2025-009, which document is the terminal governing authority?
 - **Expected:** `RESOLVED` | **Actual:** `RESOLVED`
-- **Answer Excerpt:** Based on Global Information Security Policy (dated 2022-01-01):
-• Policy ID: POL-SEC-2022-001 [1]
+- **Answer Excerpt:** Based on Global Information Security Policy (dated 2025-02-01):
+• Policy ID: POL-SEC-2025-009 [1]
 • Parent Policy: POL-S...
-- **Resolution Basis:** Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'pol_sec_2022.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, pol_sec_2021.txt. 'pol_sec_2025.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, POL-SEC-2022-001, pol_sec_2021.txt, pol_sec_2022.txt. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES, SUPERSEDES]. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2022.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt via relationships [SUPERSEDES]. 'pol_sec_2022.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES]. Retained 8 verified claim(s); pruned 3 ungrounded or invalidly cited claim(s).
+- **Resolution Basis:** Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'pol_sec_2025.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, POL-SEC-2022-001, pol_sec_2021.txt, pol_sec_2022.txt. 'pol_sec_2022.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, pol_sec_2021.txt. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2022.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt via relationships [SUPERSEDES]. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES, SUPERSEDES]. 'pol_sec_2022.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES]. Retained 8 verified claim(s); pruned 3 ungrounded or invalidly cited claim(s).
 
 ### [PASS] REAL_12_MULTIHOP_OBSOLETE_CHAIN_PASSAGES (Multi-Hop Policy Lineage)
 - **Question:** Can provisions from POL-SEC-2021-BASE be enforced when POL-SEC-2025-009 is in effect?
@@ -125,7 +125,7 @@
 • Effective Date: 2021-01-01 [1]
 • Effective Date: 2025-02-01 [2]
 ...
-- **Resolution Basis:** Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'pol_sec_2025.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, POL-SEC-2022-001, pol_sec_2021.txt, pol_sec_2022.txt. 'pol_sec_2022.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, pol_sec_2021.txt. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES, SUPERSEDES]. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2022.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt via relationships [SUPERSEDES]. 'pol_sec_2022.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES]. Retained 4 verified claim(s); pruned 3 ungrounded or invalidly cited claim(s).
+- **Resolution Basis:** Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'pol_sec_2025.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, POL-SEC-2022-001, pol_sec_2021.txt, pol_sec_2022.txt. 'pol_sec_2022.txt' explicitly supersedes/amends: POL-SEC-2021-BASE, pol_sec_2021.txt. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2022.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt via relationships [SUPERSEDES]. 'pol_sec_2025.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2025.txt -> pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES, SUPERSEDES]. 'pol_sec_2022.txt' transitively supersedes 'pol_sec_2021.txt' along directed graph lineage: pol_sec_2022.txt -> pol_sec_2021.txt via relationships [SUPERSEDES]. Retained 4 verified claim(s); pruned 3 ungrounded or invalidly cited claim(s).
 
 ### [PASS] REAL_13_DATA_GOVERNANCE_PARTIAL_AMENDMENT (Partial Amendments)
 - **Question:** Does the APAC Regional Data Governance addendum DG-APAC-042 render the entire Global Data Governance Policy DG-GLOBAL-001 obsolete?
@@ -148,10 +148,7 @@
 - **Expected:** `RESOLVED` | **Actual:** `RESOLVED`
 - **Answer Excerpt:** Based on APAC Regional Data Governance (dated November 1, 2026):
 • Scope: Regional (APAC) [1]
-• Scope: Global [2]
-
-Tempo...
-- **Resolution Basis:** Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: '6605bf30_apac_governance.pdf' explicitly supersedes/amends: 8c126522_global_governance.txt. 'global_governance.txt' explicitly supersedes/amends: apac_governance.pdf. 'global_governance.txt' remains the governing baseline policy for global operations and regions outside 'Regional (APAC)'. Regional addendum 'apac_governance.pdf' applies only within 'Regional (APAC)' and does not invalidate the global baseline.
+- **Resolution Basis:** Critic returned PASS — no adversarial issues identified.
 
 ### [PASS] REAL_16_DEPARTMENTAL_SCOPE_HR (Regional and Departmental Scope)
 - **Question:** What is the organizational scope of Remote Work Guidelines GL-HR-005?
@@ -165,9 +162,10 @@ Tempo...
 - **Expected:** `CONFLICT` | **Actual:** `CONFLICT`
 - **Resolution Basis:** No explicit SUPERSEDES or AMENDS metadata found to resolve the conflict. Human review or authoritative clarification is required.
 
-### [FAIL] REAL_18_UNLINKED_DPF_EDITIONS_CLASH (Genuine Policy Conflict)
+### [PASS] REAL_18_UNLINKED_DPF_EDITIONS_CLASH (Genuine Policy Conflict)
 - **Question:** Can DPF-POL.01 and DPF-POL.02 both be treated as simultaneously governing if their tranche conditions conflict?
-- **Expected:** `CONFLICT` | **Actual:** `ABSTAIN`
+- **Expected:** `CONFLICT` | **Actual:** `CONFLICT`
+- **Resolution Basis:** No explicit SUPERSEDES or AMENDS metadata found to resolve the conflict. Human review or authoritative clarification is required.
 
 ### [PASS] REAL_19_CYCLIC_POLICY_CLASH (Genuine Policy Conflict)
 - **Question:** Which policy takes precedence if Policy Alpha supersedes Policy Beta and Policy Beta supersedes Policy Alpha?
@@ -202,8 +200,7 @@ Tempo...
 - **Question:** What official subject is specified in Office Memorandum No. 19030/1/2017-E.IV dated 30th August, 2023?
 - **Expected:** `RESOLVED` | **Actual:** `RESOLVED`
 - **Answer Excerpt:** Based on O/o Accountant General (A&E) -I, Mah. (dated 04/10/2023):
-• Accountant General’s order dated 28/09/2023) [1]
-• ...
+• Subject: Admissibility to travel by Vande Bharat Ex...
 - **Resolution Basis:** Critic returned PASS — no adversarial issues identified.
 
 ### [PASS] REAL_26_EXACT_CATALOGUE_SECTION_DPF (Exact Identifiers and Section References)

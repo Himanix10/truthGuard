@@ -1,0 +1,217 @@
+{
+  "corpus_files": 60,
+  "tpcg_nodes": 60,
+  "tpcg_edges": 68,
+  "ingestion_timings_ms": {
+    "total_pdf_parse_ms": 1703.92,
+    "total_metadata_ms": 486.86,
+    "tpcg_infer_relationships_ms": 1297.96,
+    "total_ingest_build_ms": 3494.75,
+    "slowest_5_pdfs_parse_ms": [
+      [
+        "ADD-AUD-2026-01_Immutable_Log_Clock_Amendment.pdf",
+        290.35
+      ],
+      [
+        "POL-DEV-PRO-2026_Engineering_AI_Copilot_Enablement_Policy.pdf",
+        70.86
+      ],
+      [
+        "POL-END-2026-01_Endpoint_and_Device_Hardening_Standard.pdf",
+        62.09
+      ],
+      [
+        "POL-DLP-2026-01_Data_Classification_and_Loss_Prevention_Policy.pdf",
+        56.79
+      ],
+      [
+        "POL-CLD-2026-01_Cloud_and_Data_Governance_Policy.pdf",
+        53.77
+      ]
+    ]
+  },
+  "query_latency_ms": {
+    "retrieval_avg_ms": 1265.34,
+    "retrieval_p95_ms": 1721.1,
+    "retrieval_max_ms": 1804.28,
+    "e2e_avg_ms": 1469.22,
+    "e2e_p95_ms": 1795.22,
+    "e2e_max_ms": 2238.75
+  },
+  "accuracy": {
+    "overall_passed": 29,
+    "overall_total": 40,
+    "overall_pct": 72.5,
+    "by_verdict": {
+      "RESOLVED": {
+        "passed": 21,
+        "total": 22
+      },
+      "CONFLICT": {
+        "passed": 0,
+        "total": 8
+      },
+      "ABSTAIN": {
+        "passed": 8,
+        "total": 10
+      }
+    },
+    "by_category": {
+      "multihop_supersedes_current": {
+        "passed": 6,
+        "total": 6
+      },
+      "point_in_time_historical": {
+        "passed": 2,
+        "total": 2
+      },
+      "partial_amends_modified_clause": {
+        "passed": 5,
+        "total": 6
+      },
+      "partial_amends_unchanged_clause": {
+        "passed": 1,
+        "total": 1
+      },
+      "same_policy_continuity": {
+        "passed": 2,
+        "total": 2
+      },
+      "regional_scope_isolation": {
+        "passed": 4,
+        "total": 4
+      },
+      "long_master_policy_control": {
+        "passed": 1,
+        "total": 1
+      },
+      "unresolved_conflict": {
+        "passed": 0,
+        "total": 6
+      },
+      "unresolved_conflict_compare": {
+        "passed": 0,
+        "total": 2
+      },
+      "abstention_missing_topic": {
+        "passed": 8,
+        "total": 10
+      }
+    },
+    "tpcg_expected_edge_recall": "26/26",
+    "active_doc_retrieval_recall": "27/30",
+    "stale_doc_citations_in_resolved": 14
+  },
+  "failed_cases": [
+    {
+      "case_id": "GT-09",
+      "category": "partial_amends_modified_clause",
+      "expected": "RESOLVED",
+      "actual": "ABSTAIN",
+      "passed": false,
+      "retrieval_ms": 1038.14,
+      "e2e_ms": 1165.92,
+      "resolution_basis": "Failed claim-level citation validation across all drafted assertions."
+    },
+    {
+      "case_id": "GT-23",
+      "category": "unresolved_conflict",
+      "expected": "CONFLICT",
+      "actual": "RESOLVED",
+      "passed": false,
+      "retrieval_ms": 1237.77,
+      "e2e_ms": 1542.0,
+      "resolution_basis": "Critic raised only minor issues; no conflicts blocked resolution."
+    },
+    {
+      "case_id": "GT-24",
+      "category": "unresolved_conflict",
+      "expected": "CONFLICT",
+      "actual": "RESOLVED",
+      "passed": false,
+      "retrieval_ms": 1590.52,
+      "e2e_ms": 1736.54,
+      "resolution_basis": "Retained 5 verified claim(s); pruned 1 ungrounded or invalidly cited claim(s). Critic raised only minor issues; no conflicts blocked resolution."
+    },
+    {
+      "case_id": "GT-25",
+      "category": "unresolved_conflict",
+      "expected": "CONFLICT",
+      "actual": "RESOLVED",
+      "passed": false,
+      "retrieval_ms": 1338.33,
+      "e2e_ms": 1514.94,
+      "resolution_basis": "Critic raised only minor issues; no conflicts blocked resolution."
+    },
+    {
+      "case_id": "GT-26",
+      "category": "unresolved_conflict",
+      "expected": "CONFLICT",
+      "actual": "RESOLVED",
+      "passed": false,
+      "retrieval_ms": 1721.1,
+      "e2e_ms": 1795.22,
+      "resolution_basis": "Critic raised only minor issues; no conflicts blocked resolution."
+    },
+    {
+      "case_id": "GT-27",
+      "category": "unresolved_conflict",
+      "expected": "CONFLICT",
+      "actual": "RESOLVED",
+      "passed": false,
+      "retrieval_ms": 1398.81,
+      "e2e_ms": 1787.18,
+      "resolution_basis": "Critic raised only minor issues; no conflicts blocked resolution."
+    },
+    {
+      "case_id": "GT-28",
+      "category": "unresolved_conflict",
+      "expected": "CONFLICT",
+      "actual": "RESOLVED",
+      "passed": false,
+      "retrieval_ms": 1804.28,
+      "e2e_ms": 2238.75,
+      "resolution_basis": "Critic raised only minor issues; no conflicts blocked resolution."
+    },
+    {
+      "case_id": "GT-29",
+      "category": "unresolved_conflict_compare",
+      "expected": "CONFLICT",
+      "actual": "ABSTAIN",
+      "passed": false,
+      "retrieval_ms": 1374.39,
+      "e2e_ms": 1414.47,
+      "resolution_basis": "Failed claim-level citation validation across all drafted assertions."
+    },
+    {
+      "case_id": "GT-30",
+      "category": "unresolved_conflict_compare",
+      "expected": "CONFLICT",
+      "actual": "RESOLVED",
+      "passed": false,
+      "retrieval_ms": 1206.39,
+      "e2e_ms": 1343.48,
+      "resolution_basis": "Critic raised only minor issues; no conflicts blocked resolution."
+    },
+    {
+      "case_id": "GT-38",
+      "category": "abstention_missing_topic",
+      "expected": "ABSTAIN",
+      "actual": "RESOLVED",
+      "passed": false,
+      "retrieval_ms": 1390.55,
+      "e2e_ms": 1745.6,
+      "resolution_basis": "Retained 4 verified claim(s); pruned 1 ungrounded or invalidly cited claim(s). Critic raised only minor issues; no conflicts blocked resolution."
+    },
+    {
+      "case_id": "GT-39",
+      "category": "abstention_missing_topic",
+      "expected": "ABSTAIN",
+      "actual": "RESOLVED",
+      "passed": false,
+      "retrieval_ms": 1069.63,
+      "e2e_ms": 1170.53,
+      "resolution_basis": "Critic raised only minor issues; no conflicts blocked resolution."
+    }
+  ]
+}

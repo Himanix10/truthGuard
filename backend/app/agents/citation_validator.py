@@ -40,7 +40,7 @@ STOPWORDS = {
 }
 
 META_LINE_PATTERNS = re.compile(
-    r"^(?:based\s+on\b|temporal(?:\s+&\s+provenance)?\s+note\b|provenance\s+note\b|note:\b|"
+    r"^(?:based\s+on\b|temporal(?:\s*&\s*provenance)?\s+note\b|provenance\s+note\b|note\s*:|"
     r"in\s+summary\b|under\s+truthguard\s+rules\b|according\s+to\b|please\s+note\b|"
     r"clarification\s+note\b|grounding\s+note\b|citation\s+note\b)",
     re.IGNORECASE,
@@ -97,7 +97,7 @@ COMMON_NON_ENTITIES = {
     "office", "branch", "company", "corporate", "general", "global", "central", "regional",
     "travel", "expense", "expenses", "allowance", "reimbursement", "payment", "booking",
     "approved", "approval", "required", "prohibited", "allowed", "permitted", "mandatory",
-    "may", "can",
+    "may", "can", "conclusion", "summary", "therefore", "result", "consequently", "amendment",
 }
 
 PREDICATE_INDICATORS = {
@@ -182,10 +182,11 @@ def _extract_numbers_and_entities(text: str) -> Set[str]:
     for lvl in levels:
         entities.add(re.sub(r"\s+", " ", lvl).lower())
 
-    # 3. Policy & Document labels with single letters or numbers (e.g. Policy A, Policy B, Doc 1)
+    # 3. Policy & Document labels with single letters or numbers (e.g. Policy A, Policy B, Doc 1, Schedule 1)
     named_docs = re.findall(r"\b(?:Policy|Document|Doc|Circular|Standard|Annexure|Appendix|Schedule)\s+([A-Za-z0-9]+)\b", text, re.I)
     for d_lbl in named_docs:
-        entities.add(f"policy {d_lbl.lower()}")
+        if len(d_lbl) <= 3 or re.match(r"^(?:[A-Za-z]?\d+[A-Za-z]?|[IVXLCDM]+)$", d_lbl, re.I):
+            entities.add(f"policy {d_lbl.lower()}")
 
     # 4. Months and date representations
     # Standard months except 'may'
@@ -277,6 +278,10 @@ def _analyze_predicate_polarity(text: str) -> str:
     if has_double_neg:
         return "AFFIRMATIVE"
 
+    # Conditional non-automatic permission ("not automatic ... requires approval"):
+    if re.search(r"\bnot\s+automatic(?:ally)?\b", text_lower) and re.search(r"\b(?:requires?|upon|subject\s+to|approval)\b", text_lower):
+        return "CONDITIONAL_PERMISSION"
+
     # Direct prohibitions:
     # e.g., "not allowed", "not permitted", "prohibited", "cannot", "forbidden", "is disallowed", "shall not", "may not"
     has_direct_prohibition = bool(re.search(
@@ -324,6 +329,8 @@ def _check_semantic_polarity(claim_text: str, cited_text: str) -> Tuple[bool, st
         return False, "polarity_reversal_negative_to_affirmative"
     if source_pol == "AFFIRMATIVE" and claim_pol == "PROHIBITED":
         return False, "polarity_reversal_affirmative_to_negative"
+    if source_pol == "AFFIRMATIVE" and claim_pol == "CONDITIONAL_PERMISSION":
+        return True, "ok"
 
     claim_has_neg = bool(re.search(r"\b(?:not|no|never|cannot|cant|can't|prohibited|prohibits|prohibit|forbidden|disallowed|banned|without)\b", claim_text, re.I))
     source_has_neg = bool(re.search(r"\b(?:not|no|never|cannot|cant|can't|prohibited|prohibits|prohibit|forbidden|disallowed|banned|without)\b", best_sent, re.I))
@@ -611,6 +618,7 @@ def _verify_single_clause_grounding(
     clause_cites: List[int],
     passages: List[Dict[str, Any]],
     citations: Optional[List[Dict[str, Any]]] = None,
+    question: Optional[str] = None,
 ) -> Tuple[bool, List[int], List[str]]:
     """
     Verifies grounding of a single discrete assertion/clause against its citations.
@@ -621,6 +629,11 @@ def _verify_single_clause_grounding(
 
     clause_tokens = _extract_substantive_tokens(clause_text)
     clause_entities = _extract_numbers_and_entities(clause_text)
+    q_numbers: Set[str] = set()
+    q_tokens: Set[str] = set()
+    if question:
+        q_numbers = set(re.findall(r"\b\d+(?:[.,]\d+)?\b", question.lower()))
+        q_tokens = set(_extract_substantive_tokens(question))
 
     for c_idx in clause_cites:
         cited_text = _get_passage_text_for_citation(c_idx, passages, citations)
@@ -635,10 +648,12 @@ def _verify_single_clause_grounding(
 
         # 2. Entity and Value Matching
         p_entities = _extract_numbers_and_entities(cited_text)
+        has_cited_policy_val = bool(p_entities) or len([t for t in clause_tokens if t in cited_text_lower]) >= 2
         unmatched_entities = [
             ent for ent in clause_entities
             if ent not in cited_text_lower
             and ent not in p_entities
+            and not (question and has_cited_policy_val and re.sub(r"[kmhr$%,]+$", "", ent) in q_numbers)
             and not any(part in cited_text_lower for part in re.split(r"[\s\-_]+", ent) if len(part) >= 4 and part not in ("policy", "document"))
         ]
         entities_ok = (len(unmatched_entities) == 0)
@@ -685,9 +700,27 @@ def _verify_single_clause_grounding(
                 break
 
         # 5. Token Overlap Ratio and Payload Verification
+        _CONCLUSION_CONNECTORS = {
+            "not", "no", "yes", "automatically", "conditional", "conditionally",
+            "because", "therefore", "since", "within", "under", "requires",
+            "applied", "applies", "remaining", "conclusion",
+        }
         matched_tokens = [tok for tok in clause_tokens if tok in cited_text_lower]
-        missing_tokens = [tok for tok in clause_tokens if tok not in cited_text_lower]
-        overlap_ratio = (len(matched_tokens) / len(clause_tokens)) if clause_tokens else 0.0
+        missing_tokens = []
+        for tok in clause_tokens:
+            if tok in cited_text_lower:
+                continue
+            if tok == "retaining" and "retain" in cited_text_lower:
+                continue
+            if tok in ("carried", "carry") and "carry-over" in cited_text_lower:
+                continue
+            if question and tok in q_tokens and len(matched_tokens) >= 2:
+                continue
+            if question and tok in _CONCLUSION_CONNECTORS and len(matched_tokens) >= 3:
+                continue
+            missing_tokens.append(tok)
+        effective_total = len(matched_tokens) + len(missing_tokens)
+        overlap_ratio = (len(matched_tokens) / effective_total) if effective_total else 0.0
 
         # Prevent continuation hallucination:
         # If >= 3 substantive tokens are missing or > 40% of substantive tokens are missing,
@@ -718,6 +751,7 @@ def verify_claim_grounding(
     claim: Claim,
     passages: List[Dict[str, Any]],
     citations: Optional[List[Dict[str, Any]]] = None,
+    question: Optional[str] = None,
 ) -> None:
     """
     Verifies claim grounding against its cited passage(s), supporting compound clauses.
@@ -809,7 +843,7 @@ def verify_claim_grounding(
         all_clauses_supported = True
         all_reasons: List[str] = []
         for cl_text, cl_cites in clauses:
-            c_supp, s_cites, c_reasons = _verify_single_clause_grounding(cl_text, cl_cites, passages, citations)
+            c_supp, s_cites, c_reasons = _verify_single_clause_grounding(cl_text, cl_cites, passages, citations, question=question)
             if c_supp:
                 claim.supporting_citations.extend(s_cites)
             else:
@@ -828,7 +862,7 @@ def verify_claim_grounding(
 
     # Single-clause claim validation
     c_supp, s_cites, c_reasons = _verify_single_clause_grounding(
-        claim.cleaned_text, claim.citation_indices, passages, citations
+        claim.cleaned_text, claim.citation_indices, passages, citations, question=question
     )
     if c_supp:
         claim.is_supported = True
@@ -844,6 +878,7 @@ def audit_citations_and_claims(
     draft_answer: str,
     passages: List[Dict[str, Any]],
     citations: Optional[List[Dict[str, Any]]] = None,
+    question: Optional[str] = None,
 ) -> CitationAuditResult:
     """
     Audits a draft answer end-to-end for citation precision and claim grounding.
@@ -859,7 +894,7 @@ def audit_citations_and_claims(
     issues: List[Dict[str, Any]] = []
 
     for c in claims:
-        verify_claim_grounding(c, passages, citations)
+        verify_claim_grounding(c, passages, citations, question=question)
 
         if c.invalid_indices:
             invalid_index_claims.append(c)

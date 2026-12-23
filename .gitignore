@@ -19,6 +19,7 @@ backend/data/uploads/*
 !backend/data/uploads/.gitkeep
 backend/data/chroma/*
 !backend/data/chroma/.gitkeep
+backend/data/local_store/
 
 # Environment files
 .env

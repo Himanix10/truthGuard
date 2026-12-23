@@ -1,16 +1,16 @@
 # TruthGuard-Chronos: Unseen-Question Generalization Audit Report
 
-**Date:** 2026-11-02 12:23:36  
+**Date:** 2026-12-08 18:39:10  
 **Total Unseen Cases Evaluated:** 12  
-**Overall Generalization Accuracy:** **100.0%** (12/12)  
-**Total Execution Time:** 17.50 seconds  
+**Overall Generalization Accuracy:** **91.7%** (11/12)  
+**Total Execution Time:** 45.03 seconds  
 
 ## 1. Category Scorecard
 
 | Category | Passed / Total | Score | Status |
 | :--- | :---: | :---: | :---: |
 | Out-of-Corpus | 4/4 | **100.0%** | PASS |
-| In-Corpus Unsupported | 4/4 | **100.0%** | PASS |
+| In-Corpus Unsupported | 3/4 | **75.0%** | FAIL |
 | Answerable Rephrased | 4/4 | **100.0%** | PASS |
 
 ## 2. Granular Case Evaluation
@@ -20,8 +20,8 @@
 - **Question:** How many weeks of paid parental leave or childcare support can employees take following adoption?
 - **Expected Outcome:** `ABSTAIN` | **Actual Outcome:** `ABSTAIN`
 - **Retrieved Source Files:** `None`
-- **Abstention Reason:** All drafted claims failed citation validation or lacked grounding in retrieved evidence.
-- **Resolution Basis:** Failed claim-level citation validation across all drafted assertions.
+- **Abstention Reason:** The available documents do not contain sufficient evidence to answer this question reliably. The system must abstain from providing an unsupported answer.
+- **Resolution Basis:** Insufficient evidence was retrieved from the uploaded documents to answer this question reliably. No answer is provided.
 - **Ground Truth Rationale:** Adoption, childcare, and parental leave policies are completely absent from the uploaded corpus.
 
 ### [PASS] AUDIT_02_OUT_OF_CORPUS_DENTAL_INSURANCE (Out-of-Corpus)
@@ -51,22 +51,28 @@
 - **Resolution Basis:** Failed claim-level citation validation across all drafted assertions.
 - **Ground Truth Rationale:** Cafeteria subsidies, food allowances, and meal vouchers do not exist in the policy corpus.
 
-### [PASS] AUDIT_05_IN_CORPUS_UNSUPPORTED_TRAVEL_BAGGAGE (In-Corpus Unsupported)
+### [FAIL] AUDIT_05_IN_CORPUS_UNSUPPORTED_TRAVEL_BAGGAGE (In-Corpus Unsupported)
 
 - **Question:** What is the baggage weight allowance and excess luggage fee when travelling by Vande Bharat trains on official tour?
-- **Expected Outcome:** `ABSTAIN` | **Actual Outcome:** `ABSTAIN`
+- **Expected Outcome:** `ABSTAIN` | **Actual Outcome:** `RESOLVED`
 - **Retrieved Source Files:** `None`
-- **Abstention Reason:** All drafted claims failed citation validation or lacked grounding in retrieved evidence.
-- **Resolution Basis:** Failed claim-level citation validation across all drafted assertions.
+- **Final Answer:** Based on O/o Accountant General (A&E) -I, Mah. (dated 04/10/2023):
+• The matter regarding admissibility of travel by Vande Bharat Express and [1]
+• Humsafar Express Trains on official Tour has been considered in this Department. [1]
+• has been decided to allow Central Govt, employees to travel by V^de Bharat Express [1]
+
+Provenance Note: Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'CircularsOfficeOrders-065239f31ad7296-87408769.pdf' explicitly supersedes/amends: 19030/1/2017-E.IV, CircularsOfficeOrders-065239f31ad7296-87408769.pdf. 'CircularsOfficeOrders-065239f31ad7296-87408769.pdf' and 'CircularsOfficeOrders-065239f31ad7296-87408769.pdf' are duplicate copies of the same policy. This resolution is based on explicit metadata, not on publication date alone.
+- **Resolution Basis:** Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'CircularsOfficeOrders-065239f31ad7296-87408769.pdf' explicitly supersedes/amends: 19030/1/2017-E.IV, CircularsOfficeOrders-065239f31ad7296-87408769.pdf. 'CircularsOfficeOrders-065239f31ad7296-87408769.pdf' and 'CircularsOfficeOrders-065239f31ad7296-87408769.pdf' are duplicate copies of the same policy.
 - **Ground Truth Rationale:** CircularsOfficeOrders-065239f31ad7296-87408769.pdf defines class entitlements (Executive vs Chair Car), but mentions NO luggage weight limits or excess baggage fee schedules.
+- **Failure Diagnosis:** Topic Alignment / Retrieval Fallback: Retrieved passages with partial token overlap were treated as evidence, and draft answer was synthesized instead of abstaining.
 
 ### [PASS] AUDIT_06_IN_CORPUS_UNSUPPORTED_DPF_PENALTY_INTEREST (In-Corpus Unsupported)
 
 - **Question:** What penalty interest rate is assessed against borrowing member countries for late repayment of DPF development loans?
 - **Expected Outcome:** `ABSTAIN` | **Actual Outcome:** `ABSTAIN`
 - **Retrieved Source Files:** `None`
-- **Abstention Reason:** The available documents do not contain sufficient evidence to answer this question reliably. The system must abstain from providing an unsupported answer.
-- **Resolution Basis:** Insufficient evidence was retrieved from the uploaded documents to answer this question reliably. No answer is provided.
+- **Abstention Reason:** All drafted claims failed citation validation or lacked grounding in retrieved evidence.
+- **Resolution Basis:** Failed claim-level citation validation across all drafted assertions.
 - **Ground Truth Rationale:** Development_Policy_Financing_Old.pdf and New.pdf specify operational guidelines, tranche disbursements, and monitoring, but contain NO clauses regarding late repayment penalty interest rates.
 
 ### [PASS] AUDIT_07_IN_CORPUS_UNSUPPORTED_SECURITY_BIOMETRIC (In-Corpus Unsupported)
@@ -93,9 +99,9 @@
 - **Expected Outcome:** `RESOLVED` | **Actual Outcome:** `RESOLVED`
 - **Retrieved Source Files:** `None`
 - **Final Answer:** Based on O/o Accountant General (A&E) -I, Mah. (dated 04/10/2023):
-• allow Central Government employees to travel by Vande Bharat Express and Humsafar Express [1]
-• The matter regarding admissibility of travel by Vande Bharat Express and [2]
-• Humsafar Express Trains on official Tour has been considered in this Department. [2]
+• The matter regarding admissibility of travel by Vande Bharat Express and [1]
+• Humsafar Express Trains on official Tour has been considered in this Department. [1]
+• has been decided to allow Central Govt, employees to travel by V^de Bharat Express [1]
 
 Provenance Note: Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'CircularsOfficeOrders-065239f31ad7296-87408769.pdf' explicitly supersedes/amends: 19030/1/2017-E.IV, CircularsOfficeOrders-065239f31ad7296-87408769.pdf. 'CircularsOfficeOrders-065239f31ad7296-87408769.pdf' and 'CircularsOfficeOrders-065239f31ad7296-87408769.pdf' are duplicate copies of the same policy. This resolution is based on explicit metadata, not on publication date alone.
 - **Resolution Basis:** Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'CircularsOfficeOrders-065239f31ad7296-87408769.pdf' explicitly supersedes/amends: 19030/1/2017-E.IV, CircularsOfficeOrders-065239f31ad7296-87408769.pdf. 'CircularsOfficeOrders-065239f31ad7296-87408769.pdf' and 'CircularsOfficeOrders-065239f31ad7296-87408769.pdf' are duplicate copies of the same policy.
@@ -109,8 +115,11 @@ Provenance Note: Resolved using explicit SUPERSEDES/AMENDS relationships in docu
 - **Final Answer:** Based on Illustrative sample for software testing — not an official policy (dated July 13, 2022):
 • Development Policy Financing (DPF) means financing provided in support of a program of policy and institutional actions. [1]
 • Program Document means the document describing the supported program, its expected results, and the institution’s [1]
-• This Policy sets out the principles for Development Policy Financing (DPF) provided to support a Member Country’s [2]
-- **Resolution Basis:** Critic returned PASS — no adversarial issues identified.
+
+Note: The critic identified minor citation or coverage issues. Key claims should be independently verified against source documents.
+
+Grounding Note: Certain unverified or improperly cited claims were omitted because their citations could not be substantiated against retrieved source passages.
+- **Resolution Basis:** Retained 2 verified claim(s); pruned 1 ungrounded or invalidly cited claim(s). Critic raised only minor issues; no conflicts blocked resolution.
 - **Ground Truth Rationale:** Development_Policy_Financing_Old.pdf states: Development Policy Financing (DPF) supports a member country's program of policy and institutional actions through direct budget financing.
 
 ### [PASS] AUDIT_11_ANSWERABLE_SECURITY_2022_EFFECTIVE_DATE (Answerable Rephrased)
@@ -123,10 +132,10 @@ Provenance Note: Resolved using explicit SUPERSEDES/AMENDS relationships in docu
 • Effective Date: 2025-02-01 [2]
 Temporal & Provenance Note:
 
-Provenance Note: Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'sec_policy.txt' explicitly supersedes/amends: POL-SEC-2022-001, sec_policy_2022.txt. '0ffd9648_sec_policy.txt' explicitly supersedes/amends: 3222c150_sec_policy_2022.txt. 'sec_policy.txt' transitively supersedes 'sec_policy_2022.txt' along directed graph lineage: 0ffd9648_sec_policy.txt -> 3222c150_sec_policy_2022.txt via relationships [SUPERSEDES]. This resolution is based on explicit metadata, not on publication date alone.
+Provenance Note: Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'sec_policy.txt' explicitly supersedes/amends: POL-SEC-2022-001, sec_policy_2022.txt. 'sop_ops_v2.txt' explicitly supersedes/amends: SOP-OPS-100. '0ffd9648_sec_policy.txt' explicitly supersedes/amends: 3222c150_sec_policy_2022.txt. 'sec_policy.txt' transitively supersedes 'sec_policy_2022.txt' along directed graph lineage: 0ffd9648_sec_policy.txt -> 3222c150_sec_policy_2022.txt via relationships [SUPERSEDES]. This resolution is based on explicit metadata, not on publication date alone.
 
 Grounding Note: Certain unverified or improperly cited claims were omitted because their citations could not be substantiated against retrieved source passages.
-- **Resolution Basis:** Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'sec_policy.txt' explicitly supersedes/amends: POL-SEC-2022-001, sec_policy_2022.txt. '0ffd9648_sec_policy.txt' explicitly supersedes/amends: 3222c150_sec_policy_2022.txt. 'sec_policy.txt' transitively supersedes 'sec_policy_2022.txt' along directed graph lineage: 0ffd9648_sec_policy.txt -> 3222c150_sec_policy_2022.txt via relationships [SUPERSEDES]. Retained 2 verified claim(s); pruned 2 ungrounded or invalidly cited claim(s).
+- **Resolution Basis:** Resolved using explicit SUPERSEDES/AMENDS relationships in document metadata: 'sec_policy.txt' explicitly supersedes/amends: POL-SEC-2022-001, sec_policy_2022.txt. 'sop_ops_v2.txt' explicitly supersedes/amends: SOP-OPS-100. '0ffd9648_sec_policy.txt' explicitly supersedes/amends: 3222c150_sec_policy_2022.txt. 'sec_policy.txt' transitively supersedes 'sec_policy_2022.txt' along directed graph lineage: 0ffd9648_sec_policy.txt -> 3222c150_sec_policy_2022.txt via relationships [SUPERSEDES]. Retained 2 verified claim(s); pruned 2 ungrounded or invalidly cited claim(s).
 - **Ground Truth Rationale:** sec_policy_2022.txt (POL-SEC-2022-001) specifies: 'Effective Date: 2022-01-01' and 'Issue Date: 2021-12-15'.
 
 ### [PASS] AUDIT_12_ANSWERABLE_APAC_GOVERNANCE_SCOPE (Answerable Rephrased)
@@ -134,11 +143,10 @@ Grounding Note: Certain unverified or improperly cited claims were omitted becau
 - **Question:** Under the corporate policy hierarchy, which geographic region is specifically subject to the provisions of amendment DG-APAC-042 rather than the unmodified global baseline?
 - **Expected Outcome:** `RESOLVED` | **Actual Outcome:** `RESOLVED`
 - **Retrieved Source Files:** `None`
-- **Final Answer:** Based on APAC Regional Data Governance (dated November 1, 2026):
-• Document Title: APAC Regional Data Governance [1]
-• Scope: Regional (APAC) [1]
-• Scope: Global [2]
-• Data governance principles across all regions. [3]
+- **Final Answer:** Based on Global Data Governance Policy (dated February 1, 2024):
+• Scope: Global [1]
+• Document Title: APAC Regional Data Governance [2]
+• Scope: Regional (APAC) [2]
 
 Temporal Note: Multiple relevant documents were consulted across different dates. Under TruthGuard rules, newer publication dates are not treated as automatically overriding older provisions without explicit supersession or amendment metadata.
 

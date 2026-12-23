@@ -1,0 +1,6 @@
+Standard Operating Procedure
+Policy ID: SOP-OPS-100
+Version: 1.0
+Effective Date: 2023-01-01
+Scope: Operations
+Standard operational guidelines.

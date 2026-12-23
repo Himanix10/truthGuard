@@ -1,0 +1,9 @@
+Global Information Security Policy
+Policy ID: POL-SEC-2022-001
+Version: 1.0
+Effective Date: 2022-01-01
+Issue Date: 2021-12-15
+Scope: Global
+
+1. Purpose
+All corporate assets must adhere to established encryption rules.

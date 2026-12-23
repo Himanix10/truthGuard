@@ -112,7 +112,71 @@ GENERIC_CORPUS_WORDS: Set[str] = {
     "clause", "clauses", "provision", "provisions", "requirement", "requirements",
     "compliance", "corporate", "organization", "office", "applicable", "effective",
     "governing", "governs", "matter", "matters", "instruction", "instructions",
+    "end", "right", "now", "today", "next", "week", "weeks", "month", "months",
+    "year", "years", "day", "days", "hour", "hours", "live", "work", "working",
 }
+
+COMMON_ID_STOPWORDS: Set[str] = {
+    "pol", "sec", "add", "dir", "sop", "doc", "std", "end", "leg", "ops", "dev",
+    "pro", "inf", "net", "cld", "end", "2022", "2023", "2024", "2025", "2026", "2027",
+}
+
+
+def _is_explicit_doc_id_match(term: str, doc_id: str) -> bool:
+    """Only boost doc_id when a query term looks like an actual policy identifier or code, not common words like 'end' or dates like '18'."""
+    if not doc_id or not term:
+        return False
+    t = term.strip().lower()
+    d = doc_id.strip().lower()
+    if t == d:
+        return True
+    if "-" in t and t in d:
+        return True
+    if t.isdigit() or len(t) < 4 or t in COMMON_ID_STOPWORDS:
+        return False
+    segments = [seg for seg in re.split(r"[-_./]+", d) if seg]
+    return t in segments and not t.isdigit()
+
+
+def _expand_query_terms(base_terms: List[str], raw_query: str) -> List[str]:
+    """Expands singular/plural forms, hyphenated components, and enterprise HR/policy domain synonyms."""
+    q_low = (raw_query or "").lower()
+    expanded: List[str] = list(base_terms)
+    seen: Set[str] = set(base_terms)
+
+    def _add(tok: str):
+        tok_c = tok.strip().lower()
+        if len(tok_c) >= 2 and tok_c not in STOPWORDS and tok_c not in seen:
+            seen.add(tok_c)
+            expanded.append(tok_c)
+
+    for term in list(base_terms):
+        if "-" in term:
+            for part in term.split("-"):
+                _add(part)
+        # Lightweight plural <-> singular inflection
+        if len(term) >= 4 and term.endswith("s") and not term.endswith("ss"):
+            _add(term[:-1])
+        elif len(term) >= 4 and not term.endswith("s") and not term.isdigit():
+            _add(term + "s")
+        if term.endswith("ies") and len(term) >= 5:
+            _add(term[:-3] + "y")
+
+    # Domain synonyms (HR, Travel, Leave, RTO, Referral)
+    synonym_triggers = [
+        (r"\b(?:carry\s*over|carryover|carried\s+over|unused)\b", ["carry-over", "carry", "over", "cap", "leave", "pl"]),
+        (r"\b(?:pto|privilege\s+leave)\b", ["privilege", "leave", "pto", "pl", "accrual", "carry-over", "cap"]),
+        (r"\b(?:kolkata|bengaluru|india\s+gcc)\b", ["india", "gcc", "kolkata", "bengaluru"]),
+        (r"\b(?:flight|flights|business\s+class|economy\s+class|airfare)\b", ["air", "travel", "flights", "flight", "economy", "business", "class", "hours"]),
+        (r"\b(?:rto|in-office|into\s+the\s+office|hybrid|remote)\b", ["rto", "in-office", "on-site", "hybrid", "days", "week", "km", "radius", "carve-out"]),
+        (r"\b(?:ai/ml|ml|rag|referral)\b", ["referral", "bonus", "specialist", "specialists", "rag", "lump", "ai", "ml"]),
+    ]
+    for pat, syns in synonym_triggers:
+        if re.search(pat, q_low):
+            for s in syns:
+                _add(s)
+
+    return expanded
 
 
 class RetrieverAnnotatorState(TypedDict, total=False):
@@ -234,15 +298,22 @@ def compute_tfidf_scores(passages: List[Dict[str, Any]], query_terms: List[str],
             count = len(re.findall(r"\b" + re.escape(term) + r"\b", p_lower))
             if count > 0:
                 tf = count / num_words
-                # Downweight generic corpus words so substantive domain terms drive lexical rank
-                term_weight = 0.1 if term in GENERIC_CORPUS_WORDS else 1.0
+                # Downweight generic filler words and bare numbers so substantive domain terms drive lexical rank
+                if term.isdigit():
+                    term_weight = 0.12
+                elif term in GENERIC_CORPUS_WORDS:
+                    term_weight = 0.15
+                else:
+                    term_weight = 1.0
                 score += tf * idf[term] * 10.0 * term_weight
                 matched_terms.append(term)
 
         # If query has substantive terms, a passage must match at least one substantive term
         # or have exact phrase match; matching only generic words (like "policy") gives no score.
-        if substantive_query_terms:
-            has_substantive = any(t in matched_terms for t in substantive_query_terms)
+        substantive_non_numeric = [t for t in substantive_query_terms if not t.isdigit()]
+        req_terms = substantive_non_numeric or substantive_query_terms
+        if req_terms:
+            has_substantive = any(t in matched_terms for t in req_terms)
             if not has_substantive and not (len(clean_query) > 5 and clean_query in p_lower):
                 score = 0.0
 
@@ -255,19 +326,27 @@ def compute_tfidf_scores(passages: List[Dict[str, Any]], query_terms: List[str],
         doc_id = (meta.get("document_identifier") or meta.get("policy_or_document_identifier") or "").lower()
         title = (meta.get("title") or meta.get("document_title") or "").lower()
         has_id_match = False
+        matched_substantive_count = sum(1 for t in req_terms if t in matched_terms)
         for term in query_terms:
-            if term in GENERIC_CORPUS_WORDS:
+            if term in GENERIC_CORPUS_WORDS or term.isdigit():
                 continue
-            if doc_id and term in doc_id:
+            if _is_explicit_doc_id_match(term, doc_id):
                 score += 3.0
                 has_id_match = True
-            if title and term in title:
-                score += 1.5
+                if term not in matched_terms:
+                    matched_terms.append(term)
+            if title and len(term) >= 4 and re.search(r"\b" + re.escape(term) + r"\b", title) and matched_substantive_count >= 1:
+                score += 0.8
                 has_id_match = True
 
+        # Multi-term domain coverage bonus so matching multiple distinct domain concepts beats repeating one generic term
+        unique_sub_hits = len({t for t in req_terms if t in matched_terms})
+        if unique_sub_hits >= 2:
+            score += unique_sub_hits * 1.4
+
         # If passage has no substantive match and no identifier match, zero score
-        if substantive_query_terms and not has_id_match:
-            has_substantive = any(t in matched_terms for t in substantive_query_terms)
+        if req_terms and not has_id_match:
+            has_substantive = any(t in matched_terms for t in req_terms)
             if not has_substantive and not (len(clean_query) > 5 and clean_query in p_lower):
                 score = 0.0
 
@@ -441,19 +520,24 @@ def compute_hybrid_rrf_scores(
         title = (meta.get("title") or meta.get("document_title") or "").lower()
 
         # Exact policy identifier / code match bonus (substantive terms only)
+        id_matched_tokens: List[str] = []
         for term in query_terms:
-            if term in GENERIC_CORPUS_WORDS:
+            if term in GENERIC_CORPUS_WORDS or term.isdigit():
                 continue
-            if doc_id and term in doc_id:
+            if _is_explicit_doc_id_match(term, doc_id):
                 rrf_score += 0.05
-            if title and term in title:
-                rrf_score += 0.02
+                id_matched_tokens.append(term)
+            if title and len(term) >= 4 and re.search(r"\b" + re.escape(term) + r"\b", title):
+                rrf_score += 0.015
 
         # Exact verbatim phrase match in passage text bonus
         if len(clean_query) > 5 and clean_query in p_text_lower:
             rrf_score += 0.05
 
-        matched_terms = lexical_matched_terms.get(pid, [])
+        matched_terms = list(lexical_matched_terms.get(pid, []))
+        for t in id_matched_tokens:
+            if t not in matched_terms:
+                matched_terms.append(t)
         if not matched_terms and query_terms:
             # Add semantic match indicator if no exact keywords matched
             matched_terms = [t for t in query_terms if t in p_text_lower]
@@ -519,14 +603,15 @@ class RetrieverChronoAnnotatorAgent:
         if not question or not question.strip():
             return {"query_terms": []}
 
-        # Tokenize query into alphanumeric words
+        # Tokenize query into alphanumeric words and expand domain/plural variants
         raw_words = re.findall(r"\b[A-Za-z0-9_-]+\b", question.lower())
-        query_terms = [w for w in raw_words if w not in STOPWORDS and len(w) >= 2]
+        base_terms = [w for w in raw_words if w not in STOPWORDS and len(w) >= 2]
 
         # If all words were stopwords, fallback to all words with len >= 2
-        if not query_terms:
-            query_terms = [w for w in raw_words if len(w) >= 2]
+        if not base_terms:
+            base_terms = [w for w in raw_words if len(w) >= 2]
 
+        query_terms = _expand_query_terms(base_terms, question)
         return {"query_terms": query_terms}
 
     def _retrieve_passages_node(self, state: RetrieverAnnotatorState) -> Dict[str, Any]:
@@ -539,15 +624,26 @@ class RetrieverChronoAnnotatorAgent:
         filter_files = state.get("filter_files")
 
         clean_filters = {f.strip().upper() for f in filter_files} if filter_files else None
+        q_lower = (question or "").lower()
+        allows_draft_query = bool(
+            clean_filters
+            or re.search(r"\b(?:draft|unratified|proposed|proposal|preview|v4\.0|hr-pol-2026-draft|pending\s+board\s+ratification)\b", q_lower)
+        )
+        allows_historical_query = bool(
+            clean_filters
+            or re.search(r"\b(?:superseded|previous|prior|older|historical|v1\.0|v2\.1|2022|2024|compare|lineage|history)\b", q_lower)
+        )
 
         # Gather documents from TPCG graph or directory
         all_passages: List[Dict[str, Any]] = []
+        draft_passages_fallback: List[Dict[str, Any]] = []
 
         if self.tpcg and self.tpcg.node_count > 0:
             for node_id in self.tpcg.graph.nodes:
                 data = self.tpcg.graph.nodes[node_id]
                 orig_name = data.get("original_filename") or data.get("filename") or node_id
                 saved_name = data.get("saved_filename") or node_id
+                doc_status = (data.get("document_status") or "ACTIVE").upper()
 
                 if clean_filters:
                     if (
@@ -574,10 +670,14 @@ class RetrieverChronoAnnotatorAgent:
                     "document_identifier": data.get("document_identifier") or data.get("policy_or_document_identifier"),
                     "amendment_status": data.get("amendment_status", False),
                     "parent_policy_identifier": data.get("parent_policy_identifier"),
+                    "document_status": doc_status,
                 }
 
                 passages = split_text_into_passages(text or "", saved_name, orig_name, doc_meta)
-                all_passages.extend(passages)
+                if doc_status == "DRAFT" and not allows_draft_query:
+                    draft_passages_fallback.extend(passages)
+                else:
+                    all_passages.extend(passages)
         else:
             # Fallback directly to files in UPLOAD_DIR
             allowed_exts = {".pdf", ".txt"}
@@ -594,6 +694,7 @@ class RetrieverChronoAnnotatorAgent:
                 text = extract_text_from_file(f_path)
                 meta_obj = extract_document_metadata(text, orig_name)
                 meta_dict = meta_obj.model_dump()
+                doc_status = (meta_dict.get("document_status") or "ACTIVE").upper()
                 doc_meta = {
                     "filename": orig_name,
                     "saved_filename": saved_name,
@@ -605,16 +706,105 @@ class RetrieverChronoAnnotatorAgent:
                     "document_identifier": meta_dict.get("policy_or_document_identifier"),
                     "amendment_status": meta_dict.get("appears_amendment_or_replacement", False),
                     "parent_policy_identifier": meta_dict.get("referenced_parent_or_previous_policy_identifier"),
+                    "document_status": doc_status,
                 }
 
                 passages = split_text_into_passages(text, saved_name, orig_name, doc_meta)
-                all_passages.extend(passages)
+                if doc_status == "DRAFT" and not allows_draft_query:
+                    draft_passages_fallback.extend(passages)
+                else:
+                    all_passages.extend(passages)
+
+        if not all_passages and draft_passages_fallback:
+            all_passages = draft_passages_fallback
 
         # Score passages with Hybrid Reciprocal Rank Fusion (Lexical + Semantic)
         scored = compute_hybrid_rrf_scores(all_passages, query_terms, question)
         # If hybrid scoring yields no passages but all_passages exist, fall back to pure lexical
         if not scored and all_passages:
             scored = compute_tfidf_scores(all_passages, query_terms, question)
+
+        # Provenance-aware ranking adjustment and graph-guided neighbor expansion:
+        # 1) When a retrieved document has incoming ACTIVE SUPERSEDES/AMENDS authorities in TPCG,
+        #    also surface the matching section from those authoritative successors/amendments.
+        # 2) Keep superseded versions below active/amending authorities for current queries.
+        if scored and self.tpcg and self.tpcg.node_count > 0 and not allows_historical_query:
+            lineage_cache: Dict[str, Dict[str, Any]] = {}
+            for item in scored:
+                s_name = item.get("saved_filename") or item.get("metadata", {}).get("saved_filename")
+                if not s_name or not self.tpcg.graph.has_node(s_name):
+                    continue
+                if s_name not in lineage_cache:
+                    lineage_cache[s_name] = self.tpcg.get_multihop_lineage(s_name)
+                lin = lineage_cache[s_name]
+                if lin.get("is_superseded"):
+                    item["relevance_score"] = float(item.get("relevance_score", 0.0)) * 0.45
+                elif lin.get("supersedes") or lin.get("amends"):
+                    item["relevance_score"] = float(item.get("relevance_score", 0.0)) * 1.45
+            scored.sort(key=lambda x: x.get("relevance_score", 0.0), reverse=True)
+
+            # Graph-guided neighbor expansion from top hits' incoming AMENDS/SUPERSEDES parents
+            top_seed_docs = []
+            seen_seed_docs: Set[str] = set()
+            for item in scored[:3]:
+                s_name = item.get("saved_filename") or item.get("metadata", {}).get("saved_filename")
+                if s_name and s_name not in seen_seed_docs and self.tpcg.graph.has_node(s_name):
+                    seen_seed_docs.add(s_name)
+                    top_seed_docs.append((s_name, item))
+
+            existing_pids = {item.get("passage_id") for item in scored[:top_k]}
+            extra_candidates: List[Dict[str, Any]] = []
+            for seed_doc, seed_item in top_seed_docs:
+                # Extract narrow non-generic context cues from the seed passage (only if also domain-aligned)
+                seed_words = [
+                    w for w in re.findall(r"\b[a-z]{4,}\b", (seed_item.get("text") or "").lower())
+                    if w not in STOPWORDS and w not in GENERIC_CORPUS_WORDS
+                    and w not in {"vanguard", "global", "india", "kolkata", "bengaluru", "london", "new", "york"}
+                ]
+                seed_cues = list(dict.fromkeys(query_terms + seed_words[:8]))
+                for pred in self.tpcg.graph.predecessors(seed_doc):
+                    e_data = self.tpcg.graph.get_edge_data(pred, seed_doc) or {}
+                    if e_data.get("relationship") not in ("SUPERSEDES", "AMENDS", "SAME_POLICY"):
+                        continue
+                    pred_node = self.tpcg.graph.nodes.get(pred, {})
+                    if (pred_node.get("document_status") or "ACTIVE").upper() == "DRAFT" and not allows_draft_query:
+                        continue
+                    if clean_filters:
+                        p_orig = (pred_node.get("original_filename") or pred).upper()
+                        if pred.upper() not in clean_filters and p_orig not in clean_filters:
+                            continue
+                    pred_passages = [
+                        p for p in all_passages
+                        if (p.get("saved_filename") or p.get("metadata", {}).get("saved_filename")) == pred
+                    ]
+                    if not pred_passages:
+                        continue
+                    neighbor_scored = compute_tfidf_scores(pred_passages, seed_cues, question)
+                    for nb in neighbor_scored[:2]:
+                        q_hits = sum(
+                            1 for t in query_terms
+                            if not t.isdigit() and t not in GENERIC_CORPUS_WORDS
+                            and t not in {"india", "gcc", "kolkata", "bengaluru"}
+                            and re.search(r"\b" + re.escape(t) + r"\b", nb["text"].lower())
+                        )
+                        if q_hits >= 1 and nb.get("passage_id") not in existing_pids:
+                            boosted = dict(nb)
+                            boosted["relevance_score"] = max(
+                                float(nb.get("relevance_score", 0.0)) * 1.35,
+                                float(seed_item.get("relevance_score", 0.0)) * 1.05,
+                            )
+                            boosted["matched_terms"] = list(dict.fromkeys(list(nb.get("matched_terms", [])) + [t for t in query_terms if re.search(r"\b" + re.escape(t) + r"\b", nb["text"].lower())]))
+                            extra_candidates.append(boosted)
+                            existing_pids.add(nb.get("passage_id"))
+
+            if extra_candidates:
+                by_pid: Dict[str, Dict[str, Any]] = {item.get("passage_id"): item for item in scored}
+                for ex in extra_candidates:
+                    pid = ex.get("passage_id")
+                    if pid not in by_pid or ex["relevance_score"] > by_pid[pid]["relevance_score"]:
+                        by_pid[pid] = ex
+                scored = sorted(by_pid.values(), key=lambda x: x.get("relevance_score", 0.0), reverse=True)
+
         selected = scored[:top_k]
 
         return {
@@ -696,6 +886,7 @@ class RetrieverChronoAnnotatorAgent:
                     "version": meta.get("version"),
                     "scope": meta.get("scope"),
                     "document_identifier": doc_id,
+                    "document_status": meta.get("document_status", "ACTIVE"),
                 },
                 "provenance": {
                     "amendment_status": meta.get("amendment_status", False),

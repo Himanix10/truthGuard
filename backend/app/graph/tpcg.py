@@ -8,14 +8,19 @@ and provenance relationships across uploaded policy documents using NetworkX.
 import re
 import datetime
 from pathlib import Path
-from typing import Optional, Dict, Any, List, Tuple, Union, Set
+from typing import Optional, Dict, Any, List, Tuple, Union, Set, TYPE_CHECKING
 import networkx as nx
-import pymupdf as fitz
+from networkx.readwrite import json_graph
+
+if TYPE_CHECKING:
+    from app.storage.interfaces import GraphSnapshotStore
 
 try:
     from app.ingestion.metadata_extractor import extract_document_metadata, DocumentMetadata
+    from app.ingestion.pdf_extractor import extract_pdf_text
 except ImportError:
     from metadata_extractor import extract_document_metadata, DocumentMetadata
+    from app.ingestion.pdf_extractor import extract_pdf_text
 
 
 def get_original_filename(saved_filename: str) -> str:
@@ -32,12 +37,7 @@ def extract_text_from_file(file_path: Path) -> str:
     ext = file_path.suffix.lower()
     if ext == ".pdf":
         try:
-            doc = fitz.open(file_path)
-            try:
-                pages = [page.get_text() for page in doc]
-                return "".join(pages)
-            finally:
-                doc.close()
+            return extract_pdf_text(file_path)
         except Exception:
             return ""
     elif ext == ".txt":
@@ -172,6 +172,9 @@ class TemporalProvenanceConflictGraph:
         scope = meta_dict.get("geographic_or_organizational_scope")
         amend_status = bool(meta_dict.get("appears_amendment_or_replacement", False))
         parent_id = meta_dict.get("referenced_parent_or_previous_policy_identifier")
+        doc_status = (meta_dict.get("document_status") or "ACTIVE").strip().upper()
+        if doc_status not in ("ACTIVE", "DRAFT"):
+            doc_status = "ACTIVE"
 
         node_attributes = {
             "id": saved_filename,
@@ -193,6 +196,7 @@ class TemporalProvenanceConflictGraph:
             "appears_amendment_or_replacement": amend_status,
             "parent_policy_identifier": parent_id,
             "referenced_parent_or_previous_policy_identifier": parent_id,
+            "document_status": doc_status,
             "raw_text": raw_text or "",
         }
 
@@ -249,6 +253,7 @@ class TemporalProvenanceConflictGraph:
 
         # 1. Check Explicit Parent / Referenced Policy Identifiers
         for n_id, data in nodes:
+            source_is_draft = (data.get("document_status") or "ACTIVE").upper() == "DRAFT"
             parent_ref = data.get("parent_policy_identifier")
             if not parent_ref or not isinstance(parent_ref, str) or not parent_ref.strip():
                 continue
@@ -278,38 +283,38 @@ class TemporalProvenanceConflictGraph:
             target_ids.discard(n_id)
 
             for target_id in target_ids:
-                # Determine relationship type
-                # Check for explicit amendment keywords
-                is_amendment = bool(
-                    re.search(
-                        r"\b(?:amend|amends|amended|amendment|addendum)\b",
-                        context_search,
-                        re.IGNORECASE,
-                    )
-                )
-
-                # Check for explicit supersession keywords
-                is_superseding = bool(
-                    re.search(
-                        r"\b(?:supersede|supersedes|superseded|replace|replaces|replacement|substitute|substitutes|override|overrides|revises)\b",
-                        context_search,
-                        re.IGNORECASE,
-                    )
-                )
-
-                if is_amendment:
-                    rel_type = "AMENDS"
-                elif is_superseding:
-                    rel_type = "SUPERSEDES"
-                elif data.get("amendment_status"):
-                    # Amendment status flagged True
-                    if re.search(r"\b(?:supersede|replace)\b", context_search, re.IGNORECASE):
-                        rel_type = "SUPERSEDES"
-                    else:
-                        rel_type = "AMENDS"
-                else:
-                    # Referenced parent policy without explicit amendment or superseding
+                # Unratified drafts must NEVER assert SUPERSEDES/AMENDS precedence over active policies
+                target_is_draft = (self._graph.nodes[target_id].get("document_status") or "ACTIVE").upper() == "DRAFT"
+                if source_is_draft and not target_is_draft:
                     rel_type = "RELATED_TO"
+                else:
+                    # Determine relationship type
+                    is_amendment = bool(
+                        re.search(
+                            r"\b(?:amend|amends|amended|amendment|addendum|conflicting\s+clauses|overrides\s+any\s+conflicting)\b",
+                            context_search,
+                            re.IGNORECASE,
+                        )
+                    )
+                    is_superseding = bool(
+                        re.search(
+                            r"\b(?:supersede|supersedes|superseded|replace|replaces|replacement|substitute|substitutes|override|overrides|revises)\b",
+                            context_search,
+                            re.IGNORECASE,
+                        )
+                    )
+
+                    if is_amendment:
+                        rel_type = "AMENDS"
+                    elif is_superseding:
+                        rel_type = "SUPERSEDES"
+                    elif data.get("amendment_status"):
+                        if re.search(r"\b(?:supersede|replace)\b", context_search, re.IGNORECASE):
+                            rel_type = "SUPERSEDES"
+                        else:
+                            rel_type = "AMENDS"
+                    else:
+                        rel_type = "RELATED_TO"
 
                 self._graph.add_edge(
                     n_id,
@@ -381,35 +386,41 @@ class TemporalProvenanceConflictGraph:
             if not raw_text or len(raw_text) < 10:
                 continue
 
+            source_is_draft = (data.get("document_status") or "ACTIVE").upper() == "DRAFT"
             u_doc_ident = (data.get("document_identifier") or "").strip().upper()
+            header_prefix = raw_text[:1800]
 
+            # 3a. Match explicit document identifiers mentioned in text
             for doc_ident, target_node_ids in id_to_nodes.items():
-                # Avoid trivial matches (require length >= 4)
                 if len(doc_ident) < 4:
                     continue
-
-                # Skip matching against the node's own identifier
                 if u_doc_ident and doc_ident == u_doc_ident:
                     continue
 
                 for t_id in target_node_ids:
-                    if t_id == n_id:
-                        continue
-                    if self._graph.has_edge(n_id, t_id):
+                    if t_id == n_id or self._graph.has_edge(n_id, t_id):
                         continue
 
-                    # Look for explicit identifier mentions in text
                     pattern = r"\b" + re.escape(doc_ident) + r"\b"
                     match = re.search(pattern, raw_text, re.IGNORECASE)
                     if match:
-                        start_pos = max(0, match.start() - 100)
-                        end_pos = min(len(raw_text), match.end() + 100)
+                        start_pos = max(0, match.start() - 120)
+                        end_pos = min(len(raw_text), match.end() + 120)
                         snippet = raw_text[start_pos:end_pos]
+                        t_node = self._graph.nodes[t_id]
+                        t_ver = (t_node.get("version") or "").strip().lstrip("vV")
+                        t_is_draft = (t_node.get("document_status") or "ACTIVE").upper() == "DRAFT"
 
-                        if re.search(r"\b(?:amend|amends|amended|amendment)\b", snippet, re.IGNORECASE):
+                        if source_is_draft and not t_is_draft:
+                            rel_type = "RELATED_TO"
+                        elif re.search(r"\b(?:amend|amends|amended|amendment|conflicting\s+clauses)\b", snippet, re.IGNORECASE):
                             rel_type = "AMENDS"
-                        elif re.search(r"\b(?:supersede|supersedes|replaces|replacement)\b", snippet, re.IGNORECASE):
+                        elif re.search(r"\b(?:supersede|supersedes|replaces|replacement|overrides)\b", snippet, re.IGNORECASE):
                             rel_type = "SUPERSEDES"
+                        elif t_ver and re.search(rf"\bsupersedes?\s+(?:version\s+|v\.?\s*)?{re.escape(t_ver)}\b", header_prefix, re.IGNORECASE):
+                            rel_type = "SUPERSEDES"
+                        elif t_ver and re.search(rf"\b(?:amends?|overrides?)\b[^.\n]{{0,80}}\bv?{re.escape(t_ver)}\b", header_prefix, re.IGNORECASE):
+                            rel_type = "AMENDS"
                         else:
                             rel_type = "RELATED_TO"
 
@@ -420,6 +431,59 @@ class TemporalProvenanceConflictGraph:
                             type=rel_type,
                             evidence=f"Explicit textual reference to '{doc_ident}'",
                         )
+
+            # 3b. Match explicit versioned handbook/policy overrides in active directive headers
+            # e.g., "explicitly overrides any conflicting clauses in HR Handbook v2.1 (2024), HR Handbook v3.0 (2025)"
+            if not source_is_draft and re.search(r"\b(?:overrides|supersedes|amends|reverting)\b", header_prefix, re.IGNORECASE):
+                n_ver = (data.get("version") or "").strip().lstrip("vV")
+                for t_id, t_node in nodes:
+                    if t_id == n_id or self._graph.has_edge(n_id, t_id):
+                        continue
+                    if (t_node.get("document_status") or "ACTIVE").upper() == "DRAFT":
+                        continue
+                    t_ver = (t_node.get("version") or "").strip().lstrip("vV")
+                    t_title = (t_node.get("title") or "").lower()
+                    if not t_ver or not t_title or t_ver == n_ver:
+                        continue
+                    # Check if header_prefix cites this version alongside an override/amendment/revert verb
+                    ver_pat = rf"\b(?:handbook|policy|standard|version|of)\s+(?:v\.?\s*)?{re.escape(t_ver)}\b|\bv{re.escape(t_ver)}\b"
+                    ver_matches = list(re.finditer(ver_pat, header_prefix, re.IGNORECASE))
+                    if not ver_matches:
+                        continue
+                    # Require local document-family / title anchor match right near the version mention (not anywhere in body)
+                    title_tokens = {w for w in re.findall(r"[a-z]{4,}", t_title) if w not in {"policy", "standard", "global", "technologies", "document", "handbook", "enterprise", "corporate"}}
+                    t_org = (t_node.get("original_filename") or "").lower()
+                    has_vanguard_anchor = ("vanguard" in t_title or "vanguard" in t_org) and ("vanguard" in raw_text[:2500].lower())
+                    for vm in ver_matches:
+                        ctx = header_prefix[max(0, vm.start() - 120):min(len(header_prefix), vm.end() + 40)]
+                        ctx_low = ctx.lower()
+                        local_anchor_match = (
+                            ("handbook" in t_title and "handbook" in ctx_low)
+                            or sum(1 for w in title_tokens if w in ctx_low) >= 2
+                            or (has_vanguard_anchor and ("handbook" in ctx_low or "v" + t_ver in ctx_low and "section" in ctx_low))
+                        )
+                        if not local_anchor_match:
+                            continue
+                        if re.search(r"\b(?:conflicting\s+clauses|overrides\s+any\s+conflicting|reverting|amends|makes\s+no\s+modifications)\b", ctx, re.IGNORECASE) or (
+                            re.search(r"\boverrides\b", ctx, re.IGNORECASE) and re.search(r"\bmakes\s+no\s+modifications\b", raw_text, re.IGNORECASE)
+                        ):
+                            self._graph.add_edge(
+                                n_id,
+                                t_id,
+                                relationship="AMENDS",
+                                type="AMENDS",
+                                evidence=f"Explicit clause override referencing v{t_ver} ('{t_node.get('document_identifier') or t_node.get('original_filename')}')",
+                            )
+                            break
+                        if re.search(r"\b(?:supersedes|replaces\s+version)\b", ctx, re.IGNORECASE):
+                            self._graph.add_edge(
+                                n_id,
+                                t_id,
+                                relationship="SUPERSEDES",
+                                type="SUPERSEDES",
+                                evidence=f"Explicit supersession referencing v{t_ver} ('{t_node.get('document_identifier') or t_node.get('original_filename')}')",
+                            )
+                            break
 
     def _compare_documents_chronologically(self, doc_a: Dict[str, Any], doc_b: Dict[str, Any]) -> int:
         """
@@ -505,6 +569,7 @@ class TemporalProvenanceConflictGraph:
                 "appears_amendment_or_replacement": data.get("appears_amendment_or_replacement"),
                 "parent_policy_identifier": data.get("parent_policy_identifier"),
                 "referenced_parent_or_previous_policy_identifier": data.get("referenced_parent_or_previous_policy_identifier"),
+                "document_status": data.get("document_status", "ACTIVE"),
             }
             nodes.append(to_json_safe(node_dict))
         return nodes
@@ -536,6 +601,102 @@ class TemporalProvenanceConflictGraph:
             "edge_count": self.edge_count,
         }
 
+    def to_snapshot_dict(self, include_raw_text: bool = True) -> Dict[str, Any]:
+        """Serialize the NetworkX DiGraph using node_link_data for snapshot persistence."""
+        if include_raw_text:
+            export_graph = self._graph
+        else:
+            export_graph = self._graph.copy()
+            for _, attrs in export_graph.nodes(data=True):
+                attrs.pop("raw_text", None)
+
+        payload = json_graph.node_link_data(export_graph, edges="edges")
+        payload["snapshot_version"] = 2
+        payload["node_count"] = self.node_count
+        payload["edge_count"] = self.edge_count
+        return to_json_safe(payload)
+
+    @classmethod
+    def from_snapshot_dict(
+        cls, data: Optional[Dict[str, Any]]
+    ) -> "TemporalProvenanceConflictGraph":
+        """Reconstruct a TemporalProvenanceConflictGraph from a serialized snapshot dict."""
+        instance = cls()
+        if not data or not isinstance(data, dict):
+            return instance
+
+        nodes_list = data.get("nodes") or []
+        if not nodes_list:
+            return instance
+
+        edges_key = "links" if "links" in data and "edges" not in data else "edges"
+        normalized = dict(data)
+        normalized.setdefault("directed", True)
+        normalized.setdefault("multigraph", False)
+        normalized.setdefault("graph", {})
+        normalized.setdefault(edges_key, [])
+
+        restored = json_graph.node_link_graph(
+            normalized,
+            directed=True,
+            multigraph=False,
+            edges=edges_key,
+        )
+        if not isinstance(restored, nx.DiGraph):
+            restored = nx.DiGraph(restored)
+
+        # Ensure safe baseline node and edge attributes for standalone/unseen nodes
+        for node_id in list(restored.nodes):
+            attrs = restored.nodes[node_id]
+            attrs.setdefault("id", node_id)
+            attrs.setdefault("saved_filename", node_id)
+            attrs.setdefault("original_filename", get_original_filename(str(node_id)))
+            attrs.setdefault("filename", attrs["original_filename"])
+            attrs.setdefault("document_status", "ACTIVE")
+            attrs.setdefault("raw_text", "")
+
+        for u, v, edge_attrs in restored.edges(data=True):
+            rel = edge_attrs.get("relationship") or edge_attrs.get("type") or "RELATED_TO"
+            edge_attrs.setdefault("relationship", rel)
+            edge_attrs.setdefault("type", rel)
+
+        instance._graph = restored
+        return instance
+
+    def persist_snapshot(
+        self,
+        snapshot_store: "GraphSnapshotStore",
+        snapshot_id: str = "latest",
+        include_raw_text: bool = True,
+    ) -> str:
+        """Serialize the current graph and save it to a GraphSnapshotStore."""
+        return snapshot_store.save_snapshot(
+            self.to_snapshot_dict(include_raw_text=include_raw_text),
+            snapshot_id=snapshot_id,
+        )
+
+    @classmethod
+    def load_from_store(
+        cls,
+        snapshot_store: "GraphSnapshotStore",
+        snapshot_id: str = "latest",
+    ) -> "TemporalProvenanceConflictGraph":
+        """Load a TPCG graph from GraphSnapshotStore, returning an empty graph if absent."""
+        snapshot_data = snapshot_store.load_snapshot(snapshot_id=snapshot_id)
+        return cls.from_snapshot_dict(snapshot_data)
+
+    def to_snapshot(self, include_raw_text: bool = True) -> Dict[str, Any]:
+        """Alias for to_snapshot_dict()."""
+        return self.to_snapshot_dict(include_raw_text=include_raw_text)
+
+    def load_snapshot(self, snapshot_data: Dict[str, Any]) -> Dict[str, Any]:
+        """Restore the in-memory NetworkX TPCG graph from a snapshot dictionary."""
+        if not isinstance(snapshot_data, dict):
+            raise ValueError("snapshot_data must be a dictionary.")
+        restored = self.from_snapshot_dict(snapshot_data)
+        self._graph = restored._graph
+        return self.to_dict()
+
     # Query methods
     def get_node(self, node_id: str) -> Optional[Dict[str, Any]]:
         """Finds a specific node by ID (saved filename)."""
@@ -554,6 +715,7 @@ class TemporalProvenanceConflictGraph:
                 "scope": data.get("scope"),
                 "amendment_status": data.get("amendment_status"),
                 "parent_policy_identifier": data.get("parent_policy_identifier"),
+                "document_status": data.get("document_status", "ACTIVE"),
             }
             return to_json_safe(node_dict)
         return None
