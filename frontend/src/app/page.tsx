@@ -28,6 +28,7 @@ interface Citation {
 
 interface ConflictItem {
   issue_type?: string;
+  issue?: string;
   description?: string;
   evidence?: string;
   severity?: string;
@@ -450,20 +451,20 @@ export default function Home() {
   // ── Demo Questions ──
   const DEMO_CASES = [
     {
-      id: "vpn-ztna",
-      label: "VPN & ZTNA rules",
+      id: "vpn-direct",
+      label: "Direct rule (No conflict)",
       dotColor: "bg-emerald-500",
       question: "What is the current maximum VPN or ZTNA session timeout and tunneling requirement for remote employees?",
     },
     {
-      id: "byod-conflict",
-      label: "BYOD email conflict",
+      id: "orig-resolved-conflict",
+      label: "Conflict resolved (Chronos)",
       dotColor: "bg-amber-500",
-      question: "Are employees allowed to sync and cache corporate email on personal smartphones or is local caching prohibited?",
+      question: "Under Global Information Security Policy (POL-SEC-2025-009 vs POL-SEC-2022-001), which policy version applies to corporate assets?",
     },
     {
-      id: "unsupported-topic",
-      label: "Unsupported topic",
+      id: "unsupported-abstain",
+      label: "Missing topic (Abstain)",
       dotColor: "bg-slate-400",
       question: "What post-quantum lattice key escrow parameters are mandated for satellite orbital telemetry downlinks?",
     },
@@ -672,7 +673,7 @@ export default function Home() {
       if (resp.ok && data?.status === "success") {
         const res = data as AskResult;
         setAskLatencyMs(Math.round(performance.now() - t0));
-        setShowProvenanceDetails(res.outcome !== "RESOLVED");
+        setShowProvenanceDetails(res.outcome !== "RESOLVED" || (res.conflicting_evidence?.length ?? 0) > 0);
         setAskResult(res);
       } else {
         setAskError(data?.detail ?? "The backend returned an unexpected error.");
@@ -1409,13 +1410,21 @@ export default function Home() {
                       {askResult.conflicting_evidence.length > 0 && (
                         <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 space-y-2">
                           <h4 className="text-[11px] font-bold text-amber-900 uppercase tracking-wide">
-                            Conflicting Evidence ({askResult.conflicting_evidence.length})
+                            {askResult.outcome === "RESOLVED"
+                              ? `Conflict Detected & Resolved by Chronos (${askResult.conflicting_evidence.length})`
+                              : `Conflicting Evidence (${askResult.conflicting_evidence.length})`}
                           </h4>
                           <ul className="space-y-1.5 text-xs text-amber-800">
                             {askResult.conflicting_evidence.map((cf, i) => (
                               <li key={i} className="space-y-0.5">
-                                <p className="font-semibold text-amber-900">• {cf.issue_type?.replace(/_/g, " ")}</p>
-                                <p className="text-amber-800">{formatReadableProvenance(cf.description || "")}</p>
+                                {cf.issue_type && (
+                                  <p className="font-semibold text-amber-900">• {cf.issue_type.replace(/_/g, " ")}</p>
+                                )}
+                                {(cf.description || cf.issue) && (
+                                  <p className="text-amber-800">
+                                    {formatReadableProvenance(cf.description || cf.issue || "")}
+                                  </p>
+                                )}
                                 {cf.evidence && (
                                   <p className="italic text-amber-700/80">
                                     Evidence: {formatReadableProvenance(cf.evidence).slice(0, 140)}
