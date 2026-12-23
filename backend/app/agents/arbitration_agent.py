@@ -337,10 +337,15 @@ class ArbitrationAgent:
                     or (len(raw_stem) >= 4 and (raw_stem in draft_lower or raw_stem in q_lower or raw_stem in cited_docs))
                 )
 
-            # 1. Direct 1-hop edges between relevant documents
+            # 1. Direct 1-hop follow-up edges (SUPERSEDES, AMENDS, or strictly newer SAME_POLICY version)
             for u, v, data in self.tpcg.graph.edges(data=True):
                 rel = data.get("relationship", "")
-                if rel in ("SUPERSEDES", "AMENDS"):
+                is_strictly_newer_same_policy = False
+                if rel == "SAME_POLICY":
+                    u_node = self.tpcg.get_node(u) or {}
+                    v_node = self.tpcg.get_node(v) or {}
+                    is_strictly_newer_same_policy = self.tpcg._compare_documents_chronologically(u_node, v_node) > 0
+                if rel in ("SUPERSEDES", "AMENDS") or is_strictly_newer_same_policy:
                     if _doc_is_relevant(u) or _doc_is_relevant(v) or (u in distinct_doc_ids and v in distinct_doc_ids):
                         if u not in superseding_filenames:
                             superseding_filenames[u] = []
@@ -348,12 +353,12 @@ class ArbitrationAgent:
                             superseding_filenames[u].append(v)
 
             # 2. Multi-hop lineage evaluation across relevant passages present
-
+            full_query_ctx = f"{state.get('question', '')} {draft_answer}".strip()
             for i in range(len(distinct_doc_ids)):
                 for j in range(i + 1, len(distinct_doc_ids)):
                     d_a = distinct_doc_ids[i]
                     d_b = distinct_doc_ids[j]
-                    prec = self.tpcg.find_authoritative_precedence(d_a, d_b, query_context=draft_answer)
+                    prec = self.tpcg.find_authoritative_precedence(d_a, d_b, query_context=full_query_ctx)
                     if not prec:
                         continue
 

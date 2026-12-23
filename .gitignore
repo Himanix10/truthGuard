@@ -25,3 +25,8 @@ backend/data/local_store/
 .env
 .env.local
 
+# Personal demo scripts / speaker notes (local only)
+LIVE_DEMO_SCRIPT*.md
+*DEMO_SCRIPT*.md
+SPEAKER_NOTES*.md
+
