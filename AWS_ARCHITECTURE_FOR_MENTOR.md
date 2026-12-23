@@ -1,6 +1,6 @@
-# TruthGuard-Chronos — Why & How We Use AWS (Simple Guide for Mentor)
+# TruthGuard-Chronos — Why & How We Use AWS
 
-> **Purpose:** A simple, plain-English explanation of **why we use AWS (S3 + DynamoDB)** in TruthGuard-Chronos, **how it works behind the scenes**, and **why our plug-and-play setup (`local` vs. `aws`) is the best engineering approach**.
+> **Purpose:** A plain-English explanation of **why we use AWS (S3 + DynamoDB)** in TruthGuard-Chronos, **how it works behind the scenes**, and **why the plug-and-play adapter architecture (`local` vs. `aws`) is cleanly structured**.
 
 ---
 
@@ -61,7 +61,7 @@ Instead of hardcoding AWS calls everywhere in our FastAPI routes and AI agents, 
 - **Zero Extra Infrastructure Cost:** Managed graph databases like Amazon Neptune or Neo4j Aura charge 24/7 cluster/instance fees even when nobody is querying. Keeping **NetworkX** in memory and saving deterministic `node_link_data` JSON snapshots to S3/DynamoDB costs virtually **\$0** on low/moderate traffic.
 - **Instant Sub-Second Cold Restores:** A 60-document compliance graph is only ~60 nodes and ~68 edges—tiny for NetworkX in RAM, and fast to serialize/restore cleanly via `TemporalProvenanceConflictGraph.persist_snapshot()` and `load_from_store()`.
 
-### 4 Reasons Your Mentor Will Love This Architecture
+### Key Architectural Advantages
 1. **Zero Lock-In & Clean Separation:** The LangGraph agents (`ArbitrationAgent`, `Retriever`, `Critic`) and FastAPI endpoints (`/upload`, `/ask`, `/arbitrate`, `/graph/rebuild`) only talk to abstract interfaces (`DocumentStore`, `GraphSnapshotStore`, `MetadataAuditStore`). They don't care whether storage is SQLite on a laptop or DynamoDB in the cloud.
 2. **Safe Cost Control (No Surprise AWS Bills):** During rapid development and 60-PDF benchmarking, `STORAGE_BACKEND=local` uses zero AWS credits. We only flip `STORAGE_BACKEND=aws` when testing against S3/DynamoDB or running the cloud demo.
 3. **Zero-Downtime Startup & Auditability:** On startup, the backend automatically restores the `latest` TPCG snapshot (`latest.json` locally, `latest` in DynamoDB, or `snapshots/graph/latest.json` in S3), and every single `RESOLVED`, `CONFLICT`, and `ABSTAIN` decision is automatically recorded for compliance review.

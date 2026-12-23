@@ -1,10 +1,10 @@
-# TruthGuard-Chronos — Benchmarks & Verified Test Results (Mentor Summary)
+# TruthGuard-Chronos — Benchmarks & Verified Test Results
 
-> **Purpose:** A concise, presentation-ready summary of all **verified accuracy benchmarks, adversarial test suites, graph validation checks, and measured ingestion/parsing timings** for **TruthGuard-Chronos**.
+> **Purpose:** Technical summary of all **verified accuracy benchmarks, adversarial test suites, graph validation checks, and measured ingestion/query timings** for **TruthGuard-Chronos**.
 
 ---
 
-## 1. Headline Highlights to Share With Your Mentor
+## 1. Executive Highlights
 
 1. **Zero-Hallucination & Provenance Safety:** Across both the **23-case Core Benchmark (100.0%)** and **12-case Unseen Generalization Audit (100.0%)**, the system achieved **0% hallucinated resolutions**—never guessing on conflicts (`CONFLICT`) or fabricating answers on missing topics (`ABSTAIN`).
 2. **Realistic Retrieval & Citation Precision:** On the **26-case Realistic Policy Benchmark** (`run_realistic_benchmark.py`), TruthGuard-Chronos achieved **100.0% outcome accuracy (26/26)**, **100.0% Retrieval Recall@5**, **0.962 MRR**, **100.0% Citation Precision**, **100.0% Obsolete Passage Suppression**, and **100.0% Anti-Naive Recency Precision**.
@@ -22,7 +22,7 @@
 | **Realistic Policy Evaluation** | `REALISTIC_BENCHMARK_REPORT.md` | 26 | **100.0%** (26/26) | Recall@5: **100.0%**, MRR: **0.962**, Passage Coverage: **95.1%**, Obsolete Suppression: **100.0%**, Citation Precision: **100.0%**, Abstention Precision: **100.0%**, Anti-Naive Recency: **100.0%**. |
 | **60-PDF Compliance Corpus (`eval_ground_truth.py`)** | `backend/data/ground_truth_eval_results.json` | 40 | **72.5%** (29/40 offline) | **26/26 (100%)** expected TPCG edges (`SUPERSEDES`, `AMENDS`, `SAME_POLICY`, `RELATED_TO`); `RESOLVED` **21/22**, `ABSTAIN` **8/10**, Recall@5 **27/30**; flagged offline rule-gap on unlinked `CONFLICT` topic matching (`0/8` without Gemini/topic expansion). |
 
-### Honest Diagnostic Notes (Great Engineering Talking Points)
+### Diagnostic & Follow-Up Improvements Implemented
 - In offline deterministic mode (when Gemini API and FastEmbed are blocked), `audit_generalization.py` missed 1 in-corpus unsupported question (`AUDIT_05_IN_CORPUS_UNSUPPORTED_TRAVEL_BAGGAGE`), whereas with Gemini reachable it scored **12/12 (100%)**.
 - Running `eval_ground_truth.py` against the dense 60-PDF single-domain corpus uncovered two real improvement areas to highlight: (1) expanding `ConflictDetector`'s `RULE_TOPIC_PATTERNS` (e.g., AI/BYOD/telemetry purge topics) when comparing unlinked documents across 60 PDFs, and (2) filtering `is_superseded_warning=True` passages inside deterministic synthesis fallback so stale `v1`/`v2` snippets aren't echoed alongside `v3`.
 

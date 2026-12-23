@@ -84,7 +84,7 @@ All timings below were **measured directly on this machine** using TruthGuard-Ch
 | **Pinned Live Demo Pack** (`demo_pack/`) | 12 PDFs (82,906 chars) | 164.34 ms *(313.87 ms cold)* | 55.52 ms | 26.72 ms *(12 nodes, 7 edges)* | **246.58 ms (~0.25 s)** |
 | **Full Benchmark Corpus** (`synthetic_corpus/`) | 60 PDFs (208 pages, 427,058 chars) | 793.21 ms | 366.83 ms | 1,182.33 ms *(60 nodes, 68 edges)* | **2,342.38 ms (~2.34 s)** |
 
-> **Key Takeaway for Your Mentor:** Parsing all **60 PDFs (208 pages)** and building the complete 60-node, 68-edge Temporal-Provenance Conflict Graph takes **~2.34 seconds total** (~0.79 s for PDF text extraction), while the **12-file Demo Pack** loads in **~0.25 seconds**—making live demos instantaneous and full-corpus benchmarks fast to run.
+> **Key Takeaway:** Parsing all **60 PDFs (208 pages)** and building the complete 60-node, 68-edge Temporal-Provenance Conflict Graph takes **~2.34 seconds total** (~0.79 s for PDF text extraction), while the **12-file Demo Pack** loads in **~0.25 seconds**—making live demos fast and full-corpus benchmarks repeatable.
 
 ---
 
@@ -123,16 +123,19 @@ The **40 labeled test cases** in `backend/data/ground_truth.jsonl` evaluate all 
 
 ---
 
-## 8. Quick Live Demo Script (Using the 12-File Demo Pack)
+## 8. Showcase Scenarios Across the Corpus
 
-When demonstrating live to your mentor using `backend/data/demo_pack/`, these 3 questions showcase all three TruthGuard-Chronos outcomes in seconds:
+Three curated scenarios demonstrate every core TruthGuard-Chronos outcome end-to-end:
 
-1. **Multi-Hop Resolution (`RESOLVED`):**
+1. **Direct Non-Conflicting Rule (`RESOLVED` · `Critic: PASS`):**
    > *"What is the current maximum VPN or ZTNA session timeout and tunneling requirement for remote employees?"*
-   - Shows `POL-VPN-V3-2026` (4-hour ZTNA mTLS + FIDO2) winning over stale `v1.0` (12h split-tunnel) and `v2.0` (8h SSL-VPN).
-2. **Unresolved Contradiction (`CONFLICT`):**
-   > *"Should customer telemetry and IP session logs be permanently purged after 90 days or preserved for 7 years?"*
-   - Shows TruthGuard detecting the unresolved clash between `POL-RET-OPS-2025` (90-day purge) and `POL-RET-LEG-2025` (7-year retention) without guessing.
-3. **Zero-Hallucination Guardrail (`ABSTAIN`):**
+   - Retrieves `POL-VPN-V3-2026` (4-hour ZTNA mTLS + FIDO2 re-verification) while suppressing stale `v1.0` (12h) and `v2.0` (8h) versions with zero conflicts.
+2. **Version Conflict Resolved Internally via Original Corpus (`RESOLVED` · `SUPERSEDES`):**
+   > *"Under Global Information Security Policy (POL-SEC-2025-009 vs POL-SEC-2022-001), which policy version applies to corporate assets?"*
+   - Resolves `sec_policy.txt` (`POL-SEC-2025-009`, `v3.2`) over `sec_policy_2022.txt` (`POL-SEC-2022-001`, `v1.0`) from `original_corpus/` using the explicit `SUPERSEDES` edge in the TPCG graph.
+3. **Unresolved Contradiction With No Follow-Up (`CONFLICT`):**
+   > *"Are employees allowed to sync and cache corporate email on personal smartphones or is local caching prohibited?"*
+   - Detects concurrent 2025 policies (`POL-BYOD-IT-2025` vs. `POL-BYOD-SEC-2025`) with no `SUPERSEDES` or `AMENDS` follow-up and surfaces both citations without guessing.
+4. **Zero-Hallucination Guardrail (`ABSTAIN`):**
    > *"What post-quantum lattice key escrow parameters are mandated for satellite orbital telemetry downlinks?"*
-   - Shows the Critic + Arbitrator refusing to fabricate an answer when the topic does not exist in the uploaded policies.
+   - Enforces Hard Abstention (`ABSTAIN`) when the topic does not exist in the uploaded documents.

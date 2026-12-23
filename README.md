@@ -1,119 +1,89 @@
-# TruthGuard Chronos 🛡️⏳
+# TruthGuard-Chronos
 
-**TruthGuard Chronos** is an AI-powered temporal verification and chronological fact-checking platform. It combines multi-agent reasoning, LangGraph orchestration, and temporal vector indexing (via ChromaDB) to assess claims against chronological context and historical records.
+**TruthGuard-Chronos** is a **temporal and provenance-aware compliance verification system** built with **FastAPI**, **LangGraph**, **NetworkX**, **Google Gemini**, and **Next.js 14**.
+
+Unlike standard RAG systems that treat all retrieved PDFs as flat, equally valid chunks, TruthGuard-Chronos builds an explicit **Temporal-Provenance Conflict Graph (TPCG)** and runs a **4-stage verification pipeline** (*Retriever → Synthesizer → Critic → Arbitrator*) to enforce verifiable, audit-grade answers with three deterministic outcomes:
+
+- **`RESOLVED`:** Supported by active, verbatim-cited clauses—resolving version conflicts internally whenever an explicit follow-up exists (`SUPERSEDES`, `AMENDS`, or strictly newer `SAME_POLICY` version).
+- **`CONFLICT`:** Surfaces unresolved contradictions honestly when competing policies clash with **no authoritative follow-up** (refusing to guess via recency bias).
+- **`ABSTAIN`:** Refuses to synthesize unsupported claims when evidence is missing or fails claim-level grounding checks.
 
 ---
 
-## 📁 Project Architecture
+## Core Architecture
 
-```
-truthguard-chronos/
-│
+| Layer | Technology & Module | Responsibility |
+| :--- | :--- | :--- |
+| **Frontend UI** | Next.js 14 + Tailwind CSS ([page.tsx](frontend/src/app/page.tsx)) | Policy upload & corpus filter, interactive SVG Provenance Graph, inline citation viewer, Side-by-Side Document Diff (`Compare Two Documents`), and read-only live `STORAGE_BACKEND` header indicator. |
+| **Orchestration** | LangGraph `StateGraph` (`backend/app/agents/`) | 4-stage pipeline: `RetrieverChronoAnnotatorAgent` (FastEmbed + BM25 RRF + graph expansion), `SynthesizerAgent` (Gemini 3-key failover + deterministic fallback), `CriticAgent` + `citation_validator.py`, and `ArbitrationAgent`. |
+| **Provenance Graph** | NetworkX `DiGraph` (`backend/app/graph/tpcg.py`) | Infers `SUPERSEDES`, `AMENDS`, `SAME_POLICY`, and `RELATED_TO` links; persists deterministic `node_link_data` JSON snapshots without external paid graph clusters. |
+| **Conflict & Diff** | `conflict_detector.py`, `comparator.py` | Detects supersession chains, scope conflicts (`GLOBAL` vs. `EU`/`IN`/`US`), concurrent rule contradictions, and insufficient evidence. |
+| **Pluggable Storage** | `backend/app/storage/` (`local` / `aws`) | Abstract `DocumentStore`, `GraphSnapshotStore`, and `MetadataAuditStore` switching via `STORAGE_BACKEND=local` (filesystem + SQLite, default) or `STORAGE_BACKEND=aws` (Amazon S3 versioning/Glacier lifecycle + Amazon DynamoDB). |
+
+---
+
+## Project Structure
+
+```text
+truthGuard/
 ├── backend/
 │   ├── app/
-│   │   ├── main.py              # FastAPI application entrypoint & middleware
-│   │   ├── config.py            # Pydantic environment & app settings
-│   │   ├── api/                 # REST API endpoints (/verify, /documents)
-│   │   ├── agents/              # Multi-agent verification logic & verifier
-│   │   ├── graph/               # LangGraph state schema & graph nodes
-│   │   ├── ingestion/           # Document loader, chunking & temporal tagger
-│   │   ├── retrieval/           # ChromaDB vector store integration
-│   │   └── workflow/            # End-to-end verification orchestration
+│   │   ├── main.py                  # FastAPI entrypoint, /health telemetry, upload & arbitration endpoints
+│   │   ├── gemini_client.py         # 3-key Gemini failover rotation + grounded synthesis prompt
+│   │   ├── agents/                  # LangGraph 4-stage verification pipeline + claim validator
+│   │   ├── graph/                   # NetworkX TPCG engine, ConflictDetector, Comparator
+│   │   ├── ingestion/               # PyMuPDF / pypdf fallback extractor + metadata parser
+│   │   └── storage/                 # Storage interfaces, Local/SQLite adapters, AWS S3/DynamoDB adapters
 │   ├── data/
-│   │   ├── uploads/             # Raw uploaded document storage
-│   │   └── chroma/              # Persistent Chroma vector database
-│   ├── requirements.txt         # Backend Python dependencies
-│   └── .env                     # Backend environment configuration
-│
+│   │   ├── synthetic_corpus/        # 60 single-domain compliance PDFs (208 pages, 4 tiers)
+│   │   ├── demo_pack/               # Pinned 12-PDF subset for fast predictable demos
+│   │   ├── original_corpus/         # Isolated real/original test PDFs & policies
+│   │   ├── timing_test/             # Two 8-page PDFs for deterministic ingestion/graph timing
+│   │   ├── ground_truth.jsonl       # 40 labeled benchmark cases (RESOLVED / CONFLICT / ABSTAIN)
+│   │   └── corpus_summary.json      # Corpus & graph verification summary
+│   ├── data_gen/                    # Corpus generator, timing benchmark & ground-truth evaluator
+│   └── test_*.py                    # Unit, storage, AWS-mocked, snapshot, multi-hop & adversarial suites
 ├── frontend/
-│   ├── src/                     # Next.js 14 App Router application
-│   │   └── app/                 # Pages, layout, and styling
-│   ├── package.json             # Frontend dependencies & scripts
-│   ├── tailwind.config.ts       # Tailwind CSS configuration
-│   └── tsconfig.json            # TypeScript configuration
-│
-├── sample_documents/            # Sample documents for temporal testing
-│
-└── README.md                    # Project documentation
+│   └── src/app/                     # Next.js App Router UI
+├── DATASET_OVERVIEW_FOR_MENTOR.md   # Dataset composition, curation methodology & timing guide
+├── BENCHMARKS_AND_TEST_RESULTS_FOR_MENTOR.md  # Accuracy, adversarial & latency scorecard
+└── AWS_ARCHITECTURE_FOR_MENTOR.md   # Local vs. AWS S3/DynamoDB persistence & NetworkX design
 ```
 
 ---
 
-## 🚀 Quick Start Guide
+## Quick Start
 
-### 1. Backend Setup (FastAPI & LangGraph)
+### 1. Backend (FastAPI + LangGraph)
 
-Navigate to the `backend/` directory:
-
-```bash
+```powershell
 cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+copy .env.example .env   # Add your Gemini API key(s); STORAGE_BACKEND defaults to "local"
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-Create and activate a virtual environment:
-```bash
-# Windows
-python -m venv venv
-venv\Scripts\activate
+> **Windows Tip:** Running `python -m uvicorn ...` and `python -m pip ...` inside `.venv` avoids Windows Application Control blocks on standalone `.exe` shims.
 
-# macOS / Linux
-python3 -m venv venv
-source venv/bin/activate
-```
+- **API Docs:** http://localhost:8000/docs
+- **Health & Storage Status:** http://localhost:8000/health
 
-Install backend dependencies:
-```bash
-pip install -r requirements.txt
-```
+### 2. Frontend (Next.js)
 
-Configure your environment:
-- Review and update `.env` with your API keys (e.g., `OPENAI_API_KEY`).
-
-Start the FastAPI development server:
-```bash
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
-- API Docs: [http://localhost:8000/docs](http://localhost:8000/docs)
-- Health Check: [http://localhost:8000/health](http://localhost:8000/health)
-
----
-
-### 2. Frontend Setup (Next.js Application)
-
-Navigate to the `frontend/` directory:
-
-```bash
-cd ../frontend
-```
-
-Install dependencies:
-```bash
+```powershell
+cd frontend
 npm install
-```
-
-Start the Next.js development server:
-```bash
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) in your browser to view the TruthGuard Chronos interface.
+Open **http://localhost:3000**. Three curated **`Try:`** preset cases showcase the full workflow (`Direct rule (No conflict)`, `Conflict resolved (Chronos)` from `original_corpus/`, and `Missing topic (Abstain)`).
 
 ---
 
-## 🧩 Core Subsystems
+## Verification & Documentation
 
-| Module | Description |
-|---|---|
-| `app/api` | Exposes REST endpoints for claim verification and document ingestion. |
-| `app/agents` | Specialized agents (e.g. Verifier Agent) evaluating claims against evidence. |
-| `app/graph` | State definition (`VerificationState`) and LangGraph orchestration graph. |
-| `app/ingestion` | Ingests, parses, and slices documents into timestamped chunks. |
-| `app/retrieval` | Queries ChromaDB for semantically and chronologically relevant evidence. |
-| `app/workflow` | Coordinates verification lifecycle, confidence calculation, and verdict reporting. |
-
----
-
-## 📄 Sample Testing
-
-Test files are available in `sample_documents/`:
-- `sample_timeline_claim.md`: Contains timestamped records to test temporal verification against contradictory or supporting statements.
-
+- **Dataset & Parsing Benchmarks:** [DATASET_OVERVIEW_FOR_MENTOR.md](DATASET_OVERVIEW_FOR_MENTOR.md)
+- **Test Suites & Accuracy Scorecard:** [BENCHMARKS_AND_TEST_RESULTS_FOR_MENTOR.md](BENCHMARKS_AND_TEST_RESULTS_FOR_MENTOR.md)
+- **Cloud Storage & Graph Architecture:** [AWS_ARCHITECTURE_FOR_MENTOR.md](AWS_ARCHITECTURE_FOR_MENTOR.md)
