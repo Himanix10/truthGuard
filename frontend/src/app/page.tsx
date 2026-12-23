@@ -465,6 +465,12 @@ export default function Home() {
       question: "Under Global Information Security Policy (POL-SEC-2025-009 vs POL-SEC-2022-001), which policy version applies to corporate assets?",
     },
     {
+      id: "vanguard-pl-carryover",
+      label: "Kolkata PTO carry-over",
+      dotColor: "bg-teal-600",
+      question: "I work at the Kolkata office and have 18 unused PTO/Privilege Leave days at the end of December 2026. How many days can I carry over to 2027?",
+    },
+    {
       id: "unsupported-abstain",
       label: "Missing topic (Abstain)",
       dotColor: "bg-slate-400",
