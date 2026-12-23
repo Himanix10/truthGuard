@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TypedDict, List, Dict, Any, Optional, Set, Union, Tuple
 from pydantic import BaseModel, Field
 
+from collections import Counter
 from langgraph.graph import StateGraph, START, END
 
 logger = logging.getLogger("truthguard.retriever")
@@ -22,6 +23,10 @@ logger = logging.getLogger("truthguard.retriever")
 # Global in-memory embedding cache keyed by SHA-256 hash of normalized passage text
 # Maps passage_hash -> List[float] embedding vector
 _PASSAGE_EMBEDDING_CACHE: Dict[str, List[float]] = {}
+_PASSAGE_SPLIT_CACHE: Dict[Tuple[str, int, str], List[Dict[str, Any]]] = {}
+_PASSAGE_LEXICAL_CACHE: Dict[Tuple[str, int, str], Tuple[str, Counter, int]] = {}
+_SIMPLE_WORD_TERM_RE = re.compile(r"^[a-z0-9_]+$")
+_WORD_EXTRACT_RE = re.compile(r"\w+")
 _EMBEDDING_MODEL_INSTANCE: Any = None
 _EMBEDDING_MODEL_LOAD_FAILED: bool = False
 
@@ -201,20 +206,41 @@ def split_text_into_passages(text: str, saved_filename: str, original_filename: 
     if not text or not text.strip():
         return []
 
+    cache_key = (saved_filename, len(text), hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest())
+    cached = _PASSAGE_SPLIT_CACHE.get(cache_key)
+    if cached is not None:
+        return [
+            {
+                "passage_id": item["passage_id"],
+                "text": item["text"],
+                "saved_filename": item["saved_filename"],
+                "original_filename": item["original_filename"],
+                "metadata": doc_metadata,
+                "_lex": item["_lex"],
+            }
+            for item in cached
+        ]
+
     raw_paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
     passages: List[Dict[str, Any]] = []
     p_idx = 0
 
+    def _make_passage_entry(chunk_txt: str, idx: int) -> Dict[str, Any]:
+        c_lower = chunk_txt.lower()
+        words = _WORD_EXTRACT_RE.findall(c_lower)
+        return {
+            "passage_id": f"{saved_filename}_p{idx}",
+            "text": chunk_txt,
+            "saved_filename": saved_filename,
+            "original_filename": original_filename,
+            "metadata": doc_metadata,
+            "_lex": (c_lower, Counter(words), len(words) or 1),
+        }
+
     for para in raw_paragraphs:
         # If paragraph is short, or standard length (60 - 600 chars), keep as single passage
         if len(para) <= 600:
-            passages.append({
-                "passage_id": f"{saved_filename}_p{p_idx}",
-                "text": para,
-                "saved_filename": saved_filename,
-                "original_filename": original_filename,
-                "metadata": doc_metadata,
-            })
+            passages.append(_make_passage_entry(para, p_idx))
             p_idx += 1
         else:
             # For longer paragraphs, break into sentence chunks of ~300 chars with overlap
@@ -231,13 +257,7 @@ def split_text_into_passages(text: str, saved_filename: str, original_filename: 
 
                 if current_len >= 300:
                     chunk_text = " ".join(current_chunk)
-                    passages.append({
-                        "passage_id": f"{saved_filename}_p{p_idx}",
-                        "text": chunk_text,
-                        "saved_filename": saved_filename,
-                        "original_filename": original_filename,
-                        "metadata": doc_metadata,
-                    })
+                    passages.append(_make_passage_entry(chunk_text, p_idx))
                     p_idx += 1
                     # Keep last sentence as overlap for context continuity
                     current_chunk = [current_chunk[-1]] if len(current_chunk) > 1 else []
@@ -245,16 +265,43 @@ def split_text_into_passages(text: str, saved_filename: str, original_filename: 
 
             if current_chunk:
                 chunk_text = " ".join(current_chunk)
-                passages.append({
-                    "passage_id": f"{saved_filename}_p{p_idx}",
-                    "text": chunk_text,
-                    "saved_filename": saved_filename,
-                    "original_filename": original_filename,
-                    "metadata": doc_metadata,
-                })
+                passages.append(_make_passage_entry(chunk_text, p_idx))
                 p_idx += 1
 
-    return passages
+    if len(_PASSAGE_SPLIT_CACHE) > 512:
+        _PASSAGE_SPLIT_CACHE.clear()
+    _PASSAGE_SPLIT_CACHE[cache_key] = passages
+    return [
+        {
+            "passage_id": item["passage_id"],
+            "text": item["text"],
+            "saved_filename": item["saved_filename"],
+            "original_filename": item["original_filename"],
+            "metadata": doc_metadata,
+            "_lex": item["_lex"],
+        }
+        for item in passages
+    ]
+
+
+def _get_lexical_entry(p: Dict[str, Any]) -> Tuple[str, Counter, int]:
+    """Returns precomputed (lower_text, word_counts, num_words) for O(1) BM25 scoring."""
+    lex = p.get("_lex")
+    if lex is not None:
+        return lex
+    raw = p.get("text") or ""
+    pid = str(p.get("passage_id") or "")
+    key = (pid, len(raw), hashlib.sha1(raw.encode("utf-8", errors="ignore")).hexdigest()[:16])
+    entry = _PASSAGE_LEXICAL_CACHE.get(key)
+    if entry is None:
+        p_lower = raw.lower()
+        words = _WORD_EXTRACT_RE.findall(p_lower)
+        counts = Counter(words)
+        entry = (p_lower, counts, len(words) or 1)
+        if len(_PASSAGE_LEXICAL_CACHE) > 4096:
+            _PASSAGE_LEXICAL_CACHE.clear()
+        _PASSAGE_LEXICAL_CACHE[key] = entry
+    return entry
 
 
 def compute_tfidf_scores(passages: List[Dict[str, Any]], query_terms: List[str], raw_query: str) -> List[Dict[str, Any]]:
@@ -266,14 +313,25 @@ def compute_tfidf_scores(passages: List[Dict[str, Any]], query_terms: List[str],
         return []
 
     total_passages = len(passages)
+    simple_terms = {term: bool(_SIMPLE_WORD_TERM_RE.match(term)) for term in query_terms}
+    term_regexes = {
+        term: (None if is_simple else re.compile(r"\b" + re.escape(term) + r"\b"))
+        for term, is_simple in simple_terms.items()
+    }
 
-    # 1. Compute document frequency for each query term
+    # 1. Pre-fetch cached lexical token maps & compute document frequencies in one pass
+    lex_entries: List[Tuple[str, Counter, int]] = []
     doc_freq: Dict[str, int] = {term: 0 for term in query_terms}
     for p in passages:
-        p_text_lower = p["text"].lower()
+        p_lower, counts, num_words = _get_lexical_entry(p)
+        lex_entries.append((p_lower, counts, num_words))
         for term in query_terms:
-            if re.search(r"\b" + re.escape(term) + r"\b", p_text_lower):
-                doc_freq[term] += 1
+            if simple_terms[term]:
+                if counts.get(term, 0) > 0:
+                    doc_freq[term] += 1
+            else:
+                if term_regexes[term].search(p_lower):
+                    doc_freq[term] += 1
 
     # 2. Compute IDF for each query term
     idf: Dict[str, float] = {}
@@ -283,19 +341,24 @@ def compute_tfidf_scores(passages: List[Dict[str, Any]], query_terms: List[str],
 
     scored_passages: List[Dict[str, Any]] = []
     clean_query = raw_query.strip().lower()
+    substantive_query_terms = [t for t in query_terms if t not in GENERIC_CORPUS_WORDS]
+    substantive_non_numeric = [t for t in substantive_query_terms if not t.isdigit()]
+    req_terms = substantive_non_numeric or substantive_query_terms
 
-    for p in passages:
-        p_text = p["text"]
-        p_lower = p_text.lower()
-        words = re.findall(r"\w+", p_lower)
-        num_words = len(words) or 1
+    req_term_set = set(req_terms)
+    doc_meta_match_cache: Dict[Tuple[str, str], Tuple[List[str], float, int]] = {}
+    non_generic_terms = [t for t in query_terms if t not in GENERIC_CORPUS_WORDS and not t.isdigit()]
+    meta_title_regexes = {t: re.compile(r"\b" + re.escape(t) + r"\b") for t in non_generic_terms if len(t) >= 4}
 
+    for p, (p_lower, counts, num_words) in zip(passages, lex_entries):
         score = 0.0
         matched_terms: List[str] = []
-        substantive_query_terms = [t for t in query_terms if t not in GENERIC_CORPUS_WORDS]
 
         for term in query_terms:
-            count = len(re.findall(r"\b" + re.escape(term) + r"\b", p_lower))
+            if simple_terms[term]:
+                count = counts.get(term, 0)
+            else:
+                count = len(term_regexes[term].findall(p_lower))
             if count > 0:
                 tf = count / num_words
                 # Downweight generic filler words and bare numbers so substantive domain terms drive lexical rank
@@ -310,8 +373,6 @@ def compute_tfidf_scores(passages: List[Dict[str, Any]], query_terms: List[str],
 
         # If query has substantive terms, a passage must match at least one substantive term
         # or have exact phrase match; matching only generic words (like "policy") gives no score.
-        substantive_non_numeric = [t for t in substantive_query_terms if not t.isdigit()]
-        req_terms = substantive_non_numeric or substantive_query_terms
         if req_terms:
             has_substantive = any(t in matched_terms for t in req_terms)
             if not has_substantive and not (len(clean_query) > 5 and clean_query in p_lower):
@@ -321,26 +382,37 @@ def compute_tfidf_scores(passages: List[Dict[str, Any]], query_terms: List[str],
         if len(clean_query) > 5 and clean_query in p_lower:
             score += 5.0
 
-        # Bonus 2: Document title / identifier match in passage metadata (substantive terms only)
+        # Bonus 2: Document title / identifier match in passage metadata (cached per doc)
         meta = p.get("metadata", {})
         doc_id = (meta.get("document_identifier") or meta.get("policy_or_document_identifier") or "").lower()
         title = (meta.get("title") or meta.get("document_title") or "").lower()
-        has_id_match = False
-        matched_substantive_count = sum(1 for t in req_terms if t in matched_terms)
-        for term in query_terms:
-            if term in GENERIC_CORPUS_WORDS or term.isdigit():
-                continue
-            if _is_explicit_doc_id_match(term, doc_id):
-                score += 3.0
-                has_id_match = True
+        dm_key = (doc_id, title)
+        cached_dm = doc_meta_match_cache.get(dm_key)
+        if cached_dm is None:
+            id_terms: List[str] = []
+            title_hits = 0
+            for term in non_generic_terms:
+                if _is_explicit_doc_id_match(term, doc_id):
+                    id_terms.append(term)
+                t_re = meta_title_regexes.get(term)
+                if title and t_re and t_re.search(title):
+                    title_hits += 1
+            cached_dm = (id_terms, len(id_terms) * 3.0, title_hits)
+            doc_meta_match_cache[dm_key] = cached_dm
+
+        id_terms, id_bonus, title_hits = cached_dm
+        has_id_match = bool(id_terms)
+        if id_bonus:
+            score += id_bonus
+            for term in id_terms:
                 if term not in matched_terms:
                     matched_terms.append(term)
-            if title and len(term) >= 4 and re.search(r"\b" + re.escape(term) + r"\b", title) and matched_substantive_count >= 1:
-                score += 0.8
-                has_id_match = True
+        if title_hits and any(t in req_term_set for t in matched_terms):
+            score += title_hits * 0.8
+            has_id_match = True
 
         # Multi-term domain coverage bonus so matching multiple distinct domain concepts beats repeating one generic term
-        unique_sub_hits = len({t for t in req_terms if t in matched_terms})
+        unique_sub_hits = sum(1 for t in req_term_set if t in matched_terms)
         if unique_sub_hits >= 2:
             score += unique_sub_hits * 1.4
 
@@ -352,6 +424,7 @@ def compute_tfidf_scores(passages: List[Dict[str, Any]], query_terms: List[str],
 
         if score > 0.0 and matched_terms:
             scored_p = dict(p)
+            scored_p.pop("_lex", None)
             scored_p["relevance_score"] = score
             scored_p["matched_terms"] = matched_terms
             scored_passages.append(scored_p)
@@ -469,7 +542,11 @@ def compute_hybrid_rrf_scores(
         lexical_matched_terms[pid] = p.get("matched_terms", [])
 
     # 2. Compute semantic scores (Dense Cosine Similarity)
-    semantic_scored_pairs = compute_semantic_scores(passages, raw_query)
+    # On large corpora (>250 passages), re-rank the top lexical candidate pool to keep query latency sub-second.
+    semantic_pool = passages
+    if len(passages) > 250 and len(lexical_scored) >= 8:
+        semantic_pool = lexical_scored[:80]
+    semantic_scored_pairs = compute_semantic_scores(semantic_pool, raw_query)
     
     # If semantic scoring failed or produced no results, fall back directly to lexical
     if not semantic_scored_pairs:
@@ -545,6 +622,7 @@ def compute_hybrid_rrf_scores(
                 matched_terms = ["semantic_match"]
 
         scored_p = dict(p)
+        scored_p.pop("_lex", None)
         scored_p["relevance_score"] = rrf_score * 100.0  # Scale for display
         scored_p["matched_terms"] = matched_terms
         scored_p["hybrid_meta"] = {
@@ -654,10 +732,20 @@ class RetrieverChronoAnnotatorAgent:
                         continue
 
                 text = data.get("raw_text")
-                if not text:
+                if text is None and not data.get("_raw_text_checked"):
                     file_p = self.upload_dir / saved_name
                     if file_p.exists():
-                        text = extract_text_from_file(file_p)
+                        text = extract_text_from_file(file_p) or ""
+                    else:
+                        text = ""
+                    data["raw_text"] = text
+                    data["_raw_text_checked"] = True
+                elif not text and not data.get("_raw_text_checked"):
+                    file_p = self.upload_dir / saved_name
+                    if file_p.exists():
+                        text = extract_text_from_file(file_p) or ""
+                        data["raw_text"] = text
+                    data["_raw_text_checked"] = True
 
                 doc_meta = {
                     "filename": orig_name,

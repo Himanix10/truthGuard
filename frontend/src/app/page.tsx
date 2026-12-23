@@ -438,6 +438,8 @@ export default function Home() {
   const [graphZoom, setGraphZoom] = useState<number>(1);
   const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const dragRafRef = useRef<number | null>(null);
+  const pendingDragRef = useRef<{ id: string; x: number; y: number } | null>(null);
 
   // ── Ask ──
   const [question, setQuestion] = useState("");
@@ -596,13 +598,26 @@ export default function Home() {
     const vbY = (480 - vbH) / 2;
     const x = Math.max(45, Math.min(815, vbX + ((e.clientX - rect.left) / rect.width) * vbW));
     const y = Math.max(40, Math.min(440, vbY + ((e.clientY - rect.top) / rect.height) * vbH));
-    setNodePositions((prev) => ({
-      ...prev,
-      [draggingNodeId]: { x, y },
-    }));
+    pendingDragRef.current = { id: draggingNodeId, x, y };
+    if (dragRafRef.current === null) {
+      dragRafRef.current = window.requestAnimationFrame(() => {
+        dragRafRef.current = null;
+        const next = pendingDragRef.current;
+        if (!next) return;
+        setNodePositions((prev) => ({
+          ...prev,
+          [next.id]: { x: next.x, y: next.y },
+        }));
+      });
+    }
   };
 
   const handleSvgMouseUp = () => {
+    if (dragRafRef.current !== null) {
+      window.cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
+    pendingDragRef.current = null;
     setDraggingNodeId(null);
   };
 
@@ -762,7 +777,7 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-[radial-gradient(ellipse_at_top_left,_var(--tw-gradient-stops))] from-teal-50/75 via-slate-50 to-orange-50/40 py-6 sm:py-10 px-3 sm:px-8 flex justify-center items-start font-sans text-slate-800 antialiased">
-      <main className="w-full max-w-6xl bg-white/95 backdrop-blur-sm rounded-[28px] shadow-[0_24px_64px_-16px_rgba(13,74,62,0.09),0_4px_20px_-4px_rgba(15,23,42,0.04)] border border-slate-200/80 p-5 sm:p-9 space-y-6">
+      <main className="w-full max-w-6xl bg-white rounded-[28px] shadow-[0_20px_50px_-16px_rgba(13,74,62,0.08),0_4px_16px_-4px_rgba(15,23,42,0.04)] border border-slate-200/80 p-5 sm:p-9 space-y-6">
         
         {/* ── Top Header ── */}
         <header className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
@@ -1648,7 +1663,7 @@ export default function Home() {
                         const my = (sy + ty) / 2;
 
                         return (
-                          <g key={`edge-${i}`} opacity={opacity} className="transition-opacity">
+                          <g key={`edge-${i}`} opacity={opacity}>
                             <line
                               x1={sx}
                               y1={sy}
