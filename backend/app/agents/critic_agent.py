@@ -543,7 +543,8 @@ class CriticAgent:
                     "live", "living", "stay", "staying", "need", "come", "coming", "going", "right", "now",
                     "today", "tomorrow", "yesterday", "next", "last", "end", "end-of-year", "booking", "book",
                     "refer", "friend", "get", "paid", "pay", "have", "has", "unused", "senior", "junior",
-                    "software", "engineer", "engineers", "developer", "band", "level", "role",
+                    "software", "engineer", "engineers", "developer", "developers", "band", "level", "role",
+                    "claim", "claiming", "avail", "eligible", "qualify", "resign", "resigning", "submitted",
                     "january", "february", "march", "april", "may", "june", "july", "august",
                     "september", "october", "november", "december",
                 }

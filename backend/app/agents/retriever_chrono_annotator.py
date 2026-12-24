@@ -172,8 +172,13 @@ def _expand_query_terms(base_terms: List[str], raw_query: str) -> List[str]:
         (r"\b(?:carry\s*over|carryover|carried\s+over|unused)\b", ["carry-over", "carry", "over", "cap", "leave", "pl"]),
         (r"\b(?:pto|privilege\s+leave)\b", ["privilege", "leave", "pto", "pl", "accrual", "carry-over", "cap"]),
         (r"\b(?:kolkata|bengaluru|india\s+gcc)\b", ["india", "gcc", "kolkata", "bengaluru"]),
-        (r"\b(?:flight|flights|business\s+class|economy\s+class|airfare)\b", ["air", "travel", "flights", "flight", "economy", "business", "class", "hours"]),
+        (r"\b(?:flight|flights|business\s+class|economy\s+class|airfare)\b", ["air", "flights", "flight", "economy", "business", "class", "hours"]),
         (r"\b(?:rto|in-office|into\s+the\s+office|hybrid|remote)\b", ["rto", "in-office", "on-site", "hybrid", "days", "week", "km", "radius", "carve-out"]),
+        (r"\b(?:\d+\s*km|km|radius|commute)\b", ["commute", "radius", "km", "schedule", "hybrid", "revert", "45"]),
+        (r"\b(?:stipend|setup|home\s+office)\b", ["stipend", "setup", "home", "office", "discontinued"]),
+        (r"\b(?:notice|resign|resigning|resignation)\b", ["notice", "period", "resignation", "resignations", "calendar", "days"]),
+        (r"\b(?:l&d|learning|development|budget)\b", ["learning", "development", "l&d", "budget", "rollover", "usd"]),
+        (r"\b(?:copilot|github)\b", ["github", "copilot", "enterprise", "repositories", "suspension", "lifted"]),
         (r"\b(?:ai/ml|ml|rag|referral)\b", ["referral", "bonus", "specialist", "specialists", "rag", "lump", "ai", "ml"]),
     ]
     for pat, syns in synonym_triggers:
@@ -596,8 +601,9 @@ def compute_hybrid_rrf_scores(
         doc_id = (meta.get("document_identifier") or meta.get("policy_or_document_identifier") or "").lower()
         title = (meta.get("title") or meta.get("document_title") or "").lower()
 
-        # Exact policy identifier / code match bonus (substantive terms only)
+        # Exact policy identifier / code match bonus (substantive terms only, bounded title bonus)
         id_matched_tokens: List[str] = []
+        title_bonus = 0.0
         for term in query_terms:
             if term in GENERIC_CORPUS_WORDS or term.isdigit():
                 continue
@@ -605,7 +611,8 @@ def compute_hybrid_rrf_scores(
                 rrf_score += 0.05
                 id_matched_tokens.append(term)
             if title and len(term) >= 4 and re.search(r"\b" + re.escape(term) + r"\b", title):
-                rrf_score += 0.015
+                title_bonus = min(0.015, title_bonus + 0.006)
+        rrf_score += title_bonus
 
         # Exact verbatim phrase match in passage text bonus
         if len(clean_query) > 5 and clean_query in p_text_lower:
@@ -850,10 +857,21 @@ class RetrieverChronoAnnotatorAgent:
                     and w not in {"vanguard", "global", "india", "kolkata", "bengaluru", "london", "new", "york"}
                 ]
                 seed_cues = list(dict.fromkeys(query_terms + seed_words[:8]))
-                for pred in self.tpcg.graph.predecessors(seed_doc):
-                    e_data = self.tpcg.graph.get_edge_data(pred, seed_doc) or {}
-                    if e_data.get("relationship") not in ("SUPERSEDES", "AMENDS", "SAME_POLICY"):
-                        continue
+                # Expand 1-hop and 2-hop authoritative AMENDS/SUPERSEDES/SAME_POLICY ancestors (e.g. v3.0 <- ED-2026-07 <- HR-BRD-2026-12)
+                anc_docs: List[str] = []
+                seen_anc: Set[str] = {seed_doc}
+                frontier = [seed_doc]
+                for _hop in range(2):
+                    next_frontier: List[str] = []
+                    for cur_doc in frontier:
+                        for pred in self.tpcg.graph.predecessors(cur_doc):
+                            e_data = self.tpcg.graph.get_edge_data(pred, cur_doc) or {}
+                            if e_data.get("relationship") in ("SUPERSEDES", "AMENDS", "SAME_POLICY") and pred not in seen_anc:
+                                seen_anc.add(pred)
+                                anc_docs.append(pred)
+                                next_frontier.append(pred)
+                    frontier = next_frontier
+                for pred in anc_docs:
                     pred_node = self.tpcg.graph.nodes.get(pred, {})
                     if (pred_node.get("document_status") or "ACTIVE").upper() == "DRAFT" and not allows_draft_query:
                         continue

@@ -291,7 +291,7 @@ class TemporalProvenanceConflictGraph:
                     # Determine relationship type
                     is_amendment = bool(
                         re.search(
-                            r"\b(?:amend|amends|amended|amendment|addendum|conflicting\s+clauses|overrides\s+any\s+conflicting)\b",
+                            r"\b(?:amend|amends|amended|amendment|amendments|partial\s+ratification|higher\s+authority\s+than|addendum|conflicting\s+clauses|overrides\s+any\s+conflicting)\b",
                             context_search,
                             re.IGNORECASE,
                         )
@@ -413,7 +413,7 @@ class TemporalProvenanceConflictGraph:
 
                         if source_is_draft and not t_is_draft:
                             rel_type = "RELATED_TO"
-                        elif re.search(r"\b(?:amend|amends|amended|amendment|conflicting\s+clauses)\b", snippet, re.IGNORECASE):
+                        elif re.search(r"\b(?:amend|amends|amended|amendment|amendments|partial\s+ratification|higher\s+authority\s+than|conflicting\s+clauses)\b", snippet, re.IGNORECASE):
                             rel_type = "AMENDS"
                         elif re.search(r"\b(?:supersede|supersedes|replaces|replacement|overrides)\b", snippet, re.IGNORECASE):
                             rel_type = "SUPERSEDES"

@@ -97,9 +97,9 @@ def extract_title(text: str) -> Optional[str]:
         r"^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}",
         r"^\d{4}-\d{2}-\d{2}",
         r"^(?:document|policy)\s+(?:id|identifier|code|no\.?|number)\s*[:\-–]",
-        r"^(?:effective\s+date|circulated\s+date|proposed\s+effective\s+date|issue\s+date|issued\s+by|status|authority|version|scope)\s*[:\-–]",
-        r"^(?:effective|supreme\s*/\s*binding|board\s+approved|active|unratified)\b$",
-        r"^(?:authority\s+precedence\s+notice|adversarial\s+notice)\b",
+        r"^(?:effective\s+date|circulated\s+date|proposed\s+effective\s+date|issue\s+date|issued\s+by|issued\s+date|status|authority|version|scope)\s*[:\-–]",
+        r"^(?:effective|supreme\s*/\s*binding|board\s+approved|active|unratified|amendment)\b$",
+        r"^(?:authority\s+precedence\s+notice|adversarial\s+notice|supremacy\s*&\s*effective-date\s+notice)\b",
     ]
 
     for idx, line in enumerate(lines[:12]):
@@ -199,7 +199,7 @@ def extract_version_number(text: str) -> Optional[str]:
     # Fallback: check document title lines only (first 4 non-empty lines, e.g. 'Handbook v4.0')
     non_empty_lines = [ln.strip() for ln in header_text.splitlines() if ln.strip()][:5]
     for line in non_empty_lines:
-        if re.search(r"\b(?:supersedes|overrides|replaces|amends|conflicts?|reverting|all\s+terms|authority\s+precedence|signed\s+by)\b", line, re.IGNORECASE):
+        if re.search(r"\b(?:supersedes|overrides|replaces|amends|conflicts?|reverting|all\s+terms|authority\s+precedence|signed\s+by|ratification\s+of|partial\s+ratification)\b", line, re.IGNORECASE):
             continue
         m = re.search(r"(?:^|\s|\()\b[vV](\d+\.\d+(?:\.\d+)?)\b", line)
         if m:
@@ -306,8 +306,14 @@ def extract_document_status(text: str, fallback_filename: Optional[str] = None) 
     """Detects whether the document is an unratified DRAFT or an ACTIVE policy."""
     header = (text or "")[:1000]
     fname = fallback_filename or ""
-    if re.search(
-        r"(?:status\s*[:\-–]\s*draft\b|\bPENDING\s+BOARD\s+RATIFICATION\b|\bNOT\s+YET\s+(?:EFFECTIVE|RATIFIED)\b|\bADVERSARIAL\s+NOTICE\s*\(\s*DRAFT\s+STATUS\s*\)|\bv\d+\.\d+\s+DRAFT\b)",
+    # Enacted Board Resolutions or Final Amendments are ACTIVE even when referencing a draft they partially ratify
+    is_enacted_resolution = bool(re.search(
+        r"(?:AUTHORITY\s*:\s*BOARD\s+OF\s+DIRECTORS\s+RESOLUTION|\bFINAL\s+\d{4}\s+AMENDMENT\b)",
+        header,
+        re.IGNORECASE,
+    ))
+    if not is_enacted_resolution and re.search(
+        r"(?:status\s*[:\-–]\s*draft\b|\bPENDING\s+BOARD\s+RATIFICATION\b|\bNOT\s+YET\s+(?:EFFECTIVE|RATIFIED)\b|\bADVERSARIAL\s+NOTICE\s*\(\s*DRAFT\s+STATUS\s*\)|(?<!ratification\sof\s)\bv\d+\.\d+\s+DRAFT\b)",
         header,
         re.IGNORECASE,
     ):
@@ -328,6 +334,7 @@ def extract_referenced_parent_or_previous_policy_identifier(text: str) -> Option
     }
     patterns = [
         r"(?:supersedes|replaces|amends|amendment\s+to|substitutes|overrides|reverts|revision\s+to)\s*(?:policy|document|standard|handbook|version|doc|id|code|no\.?)?\s*[:\-–]?\s*([A-Za-z0-9\-_./]+(?:-[A-Za-z0-9\-_./]+)*)",
+        r"(?:carries\s+(?:equal\s+or\s+)?higher\s+authority\s+than)\s*(?:executive\s+directive|policy|standard|handbook)?\s*[:\-–]?\s*([A-Za-z0-9\-_./]+(?:-[A-Za-z0-9\-_./]+)*)",
         r"(?:previous\s+policy|prior\s+policy|parent\s+policy|preceding\s+policy|referenced\s+policy)\s*(?:identifier|id|number|code|no\.?)?\s*[:\-–]?\s*([A-Za-z0-9\-_./]+)",
         r"(?:replaces\s+version|previous\s+version)\s*[:\-–]?\s*([vV]?\d+(?:\.\d+)*(?:-[a-zA-Z0-9]+)?)",
     ]
