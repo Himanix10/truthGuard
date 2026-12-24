@@ -545,6 +545,7 @@ class CriticAgent:
                     "refer", "friend", "get", "paid", "pay", "have", "has", "unused", "senior", "junior",
                     "software", "engineer", "engineers", "developer", "developers", "band", "level", "role",
                     "claim", "claiming", "avail", "eligible", "qualify", "resign", "resigning", "submitted",
+                    "mandated", "mandate", "required", "requirements", "parameter", "parameters",
                     "january", "february", "march", "april", "may", "june", "july", "august",
                     "september", "october", "november", "december",
                 }
@@ -620,6 +621,8 @@ class CriticAgent:
                     if w in ("pto", "carry", "carryover") and ("privilege leave" in text_low or "carry-over" in text_low or "pto" in text_low):
                         return True
                     if w == "flight" and "flights" in text_low:
+                        return True
+                    if w in ("kolkata", "bengaluru", "bangalore", "london") and ("vanguard hub" in text_low or "vanguard office hub" in text_low):
                         return True
                     return False
 

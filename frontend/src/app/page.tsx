@@ -471,6 +471,12 @@ export default function Home() {
       question: "I work at the Kolkata office and have 18 unused PTO/Privilege Leave days at the end of December 2026. How many days can I carry over to 2027?",
     },
     {
+      id: "board-resolution-55km",
+      label: "Board Resolution: 55 km RTO",
+      dotColor: "bg-indigo-500",
+      question: "I live 55 km from the Kolkata office and I am a Senior Software Engineer (Band 3). How many days per week do I need to come into the office right now?",
+    },
+    {
       id: "unsupported-abstain",
       label: "Missing topic (Abstain)",
       dotColor: "bg-slate-400",

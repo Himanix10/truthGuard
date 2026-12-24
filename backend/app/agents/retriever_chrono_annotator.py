@@ -173,11 +173,12 @@ def _expand_query_terms(base_terms: List[str], raw_query: str) -> List[str]:
         (r"\b(?:pto|privilege\s+leave)\b", ["privilege", "leave", "pto", "pl", "accrual", "carry-over", "cap"]),
         (r"\b(?:kolkata|bengaluru|india\s+gcc)\b", ["india", "gcc", "kolkata", "bengaluru"]),
         (r"\b(?:flight|flights|business\s+class|economy\s+class|airfare)\b", ["air", "flights", "flight", "economy", "business", "class", "hours"]),
-        (r"\b(?:rto|in-office|into\s+the\s+office|hybrid|remote)\b", ["rto", "in-office", "on-site", "hybrid", "days", "week", "km", "radius", "carve-out"]),
+        (r"\b(?:rto|in-office|into\s+the\s+office)\b", ["rto", "in-office", "on-site", "hybrid", "days", "week", "km", "radius", "carve-out"]),
         (r"\b(?:\d+\s*km|km|radius|commute)\b", ["commute", "radius", "km", "schedule", "hybrid", "revert", "45"]),
         (r"\b(?:stipend|setup|home\s+office)\b", ["stipend", "setup", "home", "office", "discontinued"]),
         (r"\b(?:notice|resign|resigning|resignation)\b", ["notice", "period", "resignation", "resignations", "calendar", "days"]),
         (r"\b(?:l&d|learning|development|budget)\b", ["learning", "development", "l&d", "budget", "rollover", "usd"]),
+        (r"\b(?:per\s+diem|meal|meals)\b", ["diem", "meal", "meals", "domestic", "international", "receipts", "usd", "inr"]),
         (r"\b(?:copilot|github)\b", ["github", "copilot", "enterprise", "repositories", "suspension", "lifted"]),
         (r"\b(?:ai/ml|ml|rag|referral)\b", ["referral", "bonus", "specialist", "specialists", "rag", "lump", "ai", "ml"]),
     ]
@@ -354,6 +355,16 @@ def compute_tfidf_scores(passages: List[Dict[str, Any]], query_terms: List[str],
     doc_meta_match_cache: Dict[Tuple[str, str], Tuple[List[str], float, int]] = {}
     non_generic_terms = [t for t in query_terms if t not in GENERIC_CORPUS_WORDS and not t.isdigit()]
     meta_title_regexes = {t: re.compile(r"\b" + re.escape(t) + r"\b") for t in non_generic_terms if len(t) >= 4}
+    broad_domain_words = {
+        "days", "day", "leave", "leaves", "month", "months", "year", "years",
+        "week", "weeks", "band", "employee", "employees", "global", "globally",
+        "india", "gcc", "role", "roles", "work", "right", "now", "calendar", "annual",
+        "standard", "current", "currently", "under", "members", "member",
+    }
+    rare_lexical_terms = {
+        t for t in non_generic_terms
+        if len(t) >= 5 and t not in broad_domain_words and 1 <= doc_freq.get(t, 0) <= 4
+    }
 
     for p, (p_lower, counts, num_words) in zip(passages, lex_entries):
         score = 0.0
@@ -374,6 +385,8 @@ def compute_tfidf_scores(passages: List[Dict[str, Any]], query_terms: List[str],
                 else:
                     term_weight = 1.0
                 score += tf * idf[term] * 10.0 * term_weight
+                if term in rare_lexical_terms:
+                    score += 2.5
                 matched_terms.append(term)
 
         # If query has substantive terms, a passage must match at least one substantive term
@@ -568,6 +581,15 @@ def compute_hybrid_rrf_scores(
 
     # 3. Combine rankings via Reciprocal Rank Fusion (RRF)
     clean_query = raw_query.strip().lower()
+    # Identify rare substantive query terms (appearing in <= 8 passages) so baseline clauses like gratuity/probation/sabbatical aren't drowned out
+    rare_query_terms: Set[str] = set()
+    for term in query_terms:
+        if len(term) < 4 or term.isdigit() or term in GENERIC_CORPUS_WORDS:
+            continue
+        pat_rt = re.compile(r"\b" + re.escape(term) + r"\b")
+        df_count = sum(1 for p_item in passages if pat_rt.search((p_item.get("text") or "").lower()))
+        if 1 <= df_count <= 8:
+            rare_query_terms.add(term)
     hybrid_scored: List[Dict[str, Any]] = []
 
     for p in passages:
@@ -601,7 +623,9 @@ def compute_hybrid_rrf_scores(
         doc_id = (meta.get("document_identifier") or meta.get("policy_or_document_identifier") or "").lower()
         title = (meta.get("title") or meta.get("document_title") or "").lower()
 
-        # Exact policy identifier / code match bonus (substantive terms only, bounded title bonus)
+        # Exact policy identifier / code match bonus + rare subject term exact bonus
+        if not hasattr(compute_hybrid_rrf_scores, "_dummy"):
+            pass
         id_matched_tokens: List[str] = []
         title_bonus = 0.0
         for term in query_terms:
@@ -612,6 +636,8 @@ def compute_hybrid_rrf_scores(
                 id_matched_tokens.append(term)
             if title and len(term) >= 4 and re.search(r"\b" + re.escape(term) + r"\b", title):
                 title_bonus = min(0.015, title_bonus + 0.006)
+            if term in rare_query_terms and re.search(r"\b" + re.escape(term) + r"\b", p_text_lower):
+                rrf_score += 0.03
         rrf_score += title_bonus
 
         # Exact verbatim phrase match in passage text bonus
@@ -825,6 +851,28 @@ class RetrieverChronoAnnotatorAgent:
         # 2) Keep superseded versions below active/amending authorities for current queries.
         if scored and self.tpcg and self.tpcg.node_count > 0 and not allows_historical_query:
             lineage_cache: Dict[str, Dict[str, Any]] = {}
+            active_text_blobs: List[str] = []
+            for p in all_passages:
+                sn = p.get("saved_filename") or p.get("metadata", {}).get("saved_filename")
+                if sn and self.tpcg.graph.has_node(sn):
+                    if sn not in lineage_cache:
+                        lineage_cache[sn] = self.tpcg.get_multihop_lineage(sn)
+                    if not lineage_cache[sn].get("is_superseded"):
+                        active_text_blobs.append((p.get("text") or "").lower())
+                else:
+                    active_text_blobs.append((p.get("text") or "").lower())
+            active_joined = "\n".join(active_text_blobs)
+            inherited_only_terms = [
+                t for t in query_terms
+                if len(t) >= 5 and not t.isdigit() and t not in GENERIC_CORPUS_WORDS
+                and not re.search(r"\b" + re.escape(t) + r"\b", active_joined)
+            ]
+
+            low_signal_terms = GENERIC_CORPUS_WORDS | {
+                "india", "gcc", "global", "band", "days", "day", "year", "years",
+                "right", "now", "role", "roles", "submit", "submitted", "june", "december", "january",
+                "remote", "maximum", "hybrid", "schedule", "current", "employees", "employee",
+            }
             for item in scored:
                 s_name = item.get("saved_filename") or item.get("metadata", {}).get("saved_filename")
                 if not s_name or not self.tpcg.graph.has_node(s_name):
@@ -833,19 +881,29 @@ class RetrieverChronoAnnotatorAgent:
                     lineage_cache[s_name] = self.tpcg.get_multihop_lineage(s_name)
                 lin = lineage_cache[s_name]
                 if lin.get("is_superseded"):
-                    item["relevance_score"] = float(item.get("relevance_score", 0.0)) * 0.45
+                    item_low = (item.get("text") or "").lower()
+                    has_inherited_only = any(re.search(r"\b" + re.escape(t) + r"\b", item_low) for t in inherited_only_terms)
+                    if not has_inherited_only:
+                        item["relevance_score"] = float(item.get("relevance_score", 0.0)) * 0.45
                 elif lin.get("supersedes") or lin.get("amends"):
-                    item["relevance_score"] = float(item.get("relevance_score", 0.0)) * 1.45
+                    has_substantive_match = any(
+                        t not in low_signal_terms and not t.isdigit()
+                        for t in (item.get("matched_terms") or [])
+                    )
+                    if has_substantive_match:
+                        item["relevance_score"] = float(item.get("relevance_score", 0.0)) * 1.45
             scored.sort(key=lambda x: x.get("relevance_score", 0.0), reverse=True)
 
             # Graph-guided neighbor expansion from top hits' incoming AMENDS/SUPERSEDES parents
             top_seed_docs = []
             seen_seed_docs: Set[str] = set()
-            for item in scored[:3]:
+            for item in scored[:10]:
                 s_name = item.get("saved_filename") or item.get("metadata", {}).get("saved_filename")
                 if s_name and s_name not in seen_seed_docs and self.tpcg.graph.has_node(s_name):
                     seen_seed_docs.add(s_name)
                     top_seed_docs.append((s_name, item))
+                    if len(top_seed_docs) >= 4:
+                        break
 
             existing_pids = {item.get("passage_id") for item in scored[:top_k]}
             extra_candidates: List[Dict[str, Any]] = []
